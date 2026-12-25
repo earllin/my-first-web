@@ -52,6 +52,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(s.position(100, 99.9, 1e6, .01)[0], 2000)  # 20% 上限
         self.assertEqual(s.position(90, 92, 1e6, .01), (0, 0))
 
+    def test_trade_prices(self):
+        x = s.trade_prices({"prev_high": 100, "close": 104, "ma5": 98.77, "ma20": 92.34})
+        self.assertEqual((x["buy_low"], x["buy_high"], x["trim"], x["stop"], x["action"]),
+                         (100.5, 105, 98.7, 92.3, "區間內可買"))
+        x = s.trade_prices({"prev_high": 100, "close": 106, "ma5": 98, "ma20": 92})
+        self.assertEqual(x["action"], "已超過,等拉回")
+        self.assertEqual(s.tick_down(87.5), 87.5)
+        self.assertEqual(s.tick_down(1234), 1230)
+
     def test_screen_and_report(self):
         for c, last in (("1111", 101), ("2222", 99), ("3333", 101)):
             self.prices(c, [100] * 20 + [last])

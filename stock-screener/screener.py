@@ -11,6 +11,7 @@ import http.client
 import http.cookiejar
 import io
 import json
+import math
 import re
 import sqlite3
 import ssl
@@ -27,6 +28,7 @@ MA_DAYS = 20        # 月線
 CHIP_WEEKS = 3      # 散戶連續減少週數
 RETAIL = range(1, 9)    # 集保分級 1-8:50 張以下
 BIG = range(12, 16)     # 集保分級 12-15:超過 400 張
+CHASE = 0.05            # 買進上限:突破價再加 5%,超過不追
 MAX_POSITION = 0.20     # 單檔最多占總資金比例
 TDCC_PAGE = "https://www.tdcc.com.tw/portal/zh/smWeb/qryStock"
 
@@ -277,7 +279,7 @@ def price_stats(db, last_day, min_value):
         prev_high = max(close[-HIGH_DAYS - 1:-1])
         # 台股單日漲跌幅上限 10%,超過代表除權息、減資或分割,均線會失真
         jump = any(abs(b / a - 1) > 0.105 for a, b in zip(close, close[1:]))
-        out[code] = {"code": code, "name": rows[-1][1], "close": close[-1], "ma20": ma,
+        out[code] = {"code": code, "name": rows[-1][1], "close": close[-1], "ma20": ma, "ma5": sum(close[-5:]) / 5,
                      "prev_high": prev_high, "value": value, "jump": jump,
                      "breakout": close[-1] > ma and close[-1] > prev_high}
     return out
@@ -294,6 +296,29 @@ def crocodile(db, code, weeks):
     return {"retail": retail[-1], "big": big[-1],
             "retail_chg": retail[-1] - retail[0], "big_chg": big[-1] - big[0],
             "ok": all(b < a - 1e-9 for a, b in zip(retail, retail[1:])) and big[-1] > big[0] + 1e-9}
+
+
+def tick(price):
+    for limit, t in ((10, 0.01), (50, 0.05), (100, 0.1), (500, 0.5), (1000, 1)):
+        if price < limit:
+            return t
+    return 5
+
+
+def tick_down(price):
+    """不高於 price 的最近可下單價格。"""
+    t = tick(price)
+    return round(math.floor(price / t + 1e-6) * t, 2)
+
+
+def trade_prices(s):
+    """買進區間為突破前高起、至前高 +5%;5 日線為獲利後減碼價;月線為出場價。"""
+    low = round(s["prev_high"] + tick(s["prev_high"]), 2)
+    high = max(low, tick_down(s["prev_high"] * (1 + CHASE)))
+    return {"buy_low": low, "buy_high": high, "trim": tick_down(s["ma5"]),
+            "stop": tick_down(s["ma20"]), "loss": tick_down(s["ma20"]) / high - 1,
+            "action": "尚未突破" if s["close"] < low else
+                      "區間內可買" if s["close"] <= high else "已超過,等拉回"}
 
 
 def position(close, stop, capital, risk):
@@ -313,9 +338,9 @@ def screen(db, stats, weeks, market, capital, risk):
                 unknown.append(code)
             continue
         if c["ok"]:
-            r = {**s, **c}
-            # 大盤在月線下時,部位減半
-            r["shares"], r["first"] = position(s["close"], s["ma20"], capital,
+            r = {**s, **c, **trade_prices(s)}
+            # 以買進上限估算,確保買在區間內任何價位都不超過風險額度;大盤在月線下時,部位減半
+            r["shares"], r["first"] = position(r["buy_high"], r["stop"], capital,
                                                risk if market["bull"] else risk / 2)
             (picks if s["breakout"] else watch).append(r)
     for x in (picks, watch):
@@ -325,11 +350,14 @@ def screen(db, stats, weeks, market, capital, risk):
 
 # ---------- 輸出 ----------
 COLUMNS = [("代號", "code", "{}"), ("名稱", "name", "{}"), ("收盤", "close", "{:.2f}"),
-           ("月線(停損)", "ma20", "{:.2f}"), ("前20日高", "prev_high", "{:.2f}"),
+           ("狀態", "action", "{}"),
+           ("上車起", "buy_low", "{:.2f}"), ("上車上限", "buy_high", "{:.2f}"),
+           ("獲利後減碼(5日線)", "trim", "{:.2f}"), ("全部下車(月線)", "stop", "{:.2f}"),
+           ("到下車價跌幅", "loss", "{:.1%}"),
+           ("股數上限", "shares", "{}"), ("第一筆", "first", "{}"),
            ("散戶%", "retail", "{:.2f}"), ("散戶3週變化", "retail_chg", "{:+.2f}"),
            ("大戶%", "big", "{:.2f}"), ("大戶3週變化", "big_chg", "{:+.2f}"),
-           ("日均成交(億)", "value", "{:.2f}"), ("股數上限", "shares", "{}"),
-           ("第一筆", "first", "{}"), ("備註", "jump", "{}")]
+           ("日均成交(億)", "value", "{:.2f}"), ("備註", "jump", "{}")]
 
 
 def cells(r, is_pick):
@@ -369,7 +397,7 @@ def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n):
             if unknown else "")
     Path(f"{base}.html").write_text(f"""<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>挑股結果 {market['day']}</title>
-<style>body{{font:16px/1.6 system-ui,"Microsoft JhengHei",sans-serif;max-width:1200px;margin:2em auto;padding:0 1em}}
+<style>body{{font:16px/1.6 system-ui,"Microsoft JhengHei",sans-serif;max-width:1500px;margin:2em auto;padding:0 1em}}
 .s{{overflow-x:auto}}table{{border-collapse:collapse;font-size:14px;white-space:nowrap}}
 th,td{{padding:6px 10px;border-bottom:1px solid #ccc;text-align:right}}
 th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
@@ -380,6 +408,11 @@ th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
 <h2>觀察:籌碼符合、尚未突破({len(watch)})</h2>
 <p>只涵蓋已有 {CHIP_WEEKS + 1} 週集保資料的股票;每週執行一次,累積 {CHIP_WEEKS + 1} 週後涵蓋全市場。</p>
 {table(watch, False)}
+<h2>價格怎麼用</h2><ul>
+<li>上車:股價在「上車起」到「上車上限」之間才買,超過上限不追。</li>
+<li>減碼:已有獲利後,收盤跌破 5 日線先減碼。</li>
+<li>下車:收盤跌破月線全部賣出。跌幅以買在上限計算,遇跳空可能賠更多。</li>
+<li>均線每天會動,持有期間要每天更新減碼與下車價;不預設停利價。</li></ul>
 <h2>買進前後</h2><ul><li>寫下進場理由,寫不出來就不買。</li>
 <li>理由消失、3 天沒脫離成本、跌破月線,任一成立就出場。</li>
 <li>有獲利、守穩 5 日線且再創高才加碼,不攤平。</li></ul>
@@ -413,7 +446,8 @@ def main():
     base = write_reports(a.out, market, weeks, picks, watch, unknown, len(stats))
     print(f"\n{market['day']} 大盤{'在月線上' if market['bull'] else '在月線下,股數減半'}")
     for r in picks:
-        print(f"  {r['code']} {r['name']} 收盤 {r['close']:.2f} 停損 {r['ma20']:.2f} "
+        print(f"  {r['code']} {r['name']} 收盤 {r['close']:.2f} {r['action']}|"
+              f"上車 {r['buy_low']:.2f}~{r['buy_high']:.2f} 減碼 {r['trim']:.2f} 下車 {r['stop']:.2f} "
               f"大戶 {r['big_chg']:+.2f}% 第一筆 {r['first']} 股")
     print(f"候選 {len(picks)} 檔,觀察 {len(watch)} 檔,籌碼資料不全 {len(unknown)} 檔")
     print(f"報告:{base}.html\n      {base}.csv")
