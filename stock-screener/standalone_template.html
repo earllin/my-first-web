@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台股挑股</title>
+<style>
+body{font:16px/1.6 system-ui,"Microsoft JhengHei",sans-serif;max-width:1500px;margin:0 auto;padding:0 1em 3em;color:#1a1a1a;background:#fff}
+#bar{position:sticky;top:0;background:#fff;padding:12px 0;border-bottom:1px solid #ccc;display:flex;flex-wrap:wrap;gap:10px;align-items:center;z-index:1}
+button,.file{font:inherit;padding:8px 18px;border:1px solid #888;border-radius:4px;background:#f2f2f2;color:inherit;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#go{background:#0b5cad;border-color:#0b5cad;color:#fff}
+.file:focus-within{outline:2px solid #0b5cad}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+#cap{font:inherit;width:8em;padding:6px}
+#msg{flex-basis:100%}
+.warn{border-left:4px solid #c77700;padding:4px 12px;background:#fff6e5}
+.s{overflow-x:auto}table{border-collapse:collapse;font-size:14px;white-space:nowrap}
+th,td{padding:6px 10px;border-bottom:1px solid #ccc;text-align:right;font-variant-numeric:tabular-nums}
+th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
+</style>
+<h1>台股挑股</h1>
+<div id="bar">
+<button id="go">更新股價</button>
+<label class="file">匯入集保籌碼檔<input type="file" id="file" accept=".csv,.txt,text/csv"></label>
+<a href="https://opendata.tdcc.com.tw/getOD.ashx?id=1-5">下載集保籌碼檔</a>
+<label>總資金 <input id="cap" type="number" min="0" step="10000"></label>
+<span id="msg" role="status"></span>
+</div>
+<div id="out"></div>
+<h2>怎麼用</h2>
+<ul>
+<li>更新股價:抓證交所的上市收盤價與大盤。這是收盤資料,不是盤中報價。</li>
+<li>籌碼每週更新一次:按「下載集保籌碼檔」,再用「匯入集保籌碼檔」選剛下載的檔案。漏掉一週,連 3 週的判斷就不準。</li>
+<li>上櫃股票:櫃買中心不允許網頁直接讀取,所以停在內建資料的日期。</li>
+<li>上車:股價在區間內才買,超過上限不追。獲利後收盤跌破 5 日線先減碼,跌破月線全部下車。</li>
+<li>寫不出進場理由就不買;理由消失,或 3 天沒脫離成本,也要下車。</li>
+</ul>
+<p>候選條件:20 日均成交 5,000 萬元以上、收盤高於月線與前 20 日最高收盤、持股 50 張以下比例連 3 週下降,且 400 張以上比例高於 3 週前。規則未經回測,不構成投資建議。</p>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const BASE = JSON.parse(document.getElementById("data").textContent);
+const KEY = "stock-screener-v1", KEEP = 45, MIN_VALUE = 5000; // 金額單位:萬元
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const num = s => { const v = parseFloat(String(s).replace(/,/g, "")); return isFinite(v) ? v : null; };
+const isStock = c => /^[1-9]\d{3}$/.test(c);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+// ---------- 狀態 ----------
+let S = structuredClone(BASE), canSave = true;
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY));
+  if (saved && saved.days.at(-1) >= BASE.days.at(-1) && saved.otcDay >= BASE.otcDay) {
+    S = saved;
+    for (const w in BASE.chips) S.chips[w] = {...BASE.chips[w], ...S.chips[w]};
+  } else if (saved) {
+    for (const w in saved.chips) S.chips[w] = {...saved.chips[w], ...S.chips[w]};
+    S.capital = saved.capital;
+  }
+} catch { canSave = false; }
+function save() {
+  const weeks = Object.keys(S.chips).sort();
+  for (const w of weeks.slice(0, -8)) delete S.chips[w];
+  try { localStorage.setItem(KEY, JSON.stringify(S)); canSave = true; } catch { canSave = false; }
+}
+
+// ---------- 更新股價 ----------
+async function fetchDay(day) {
+  const url = "https://www.twse.com.tw/exchangeReport/MI_INDEX?response=json&type=ALLBUT0999&date=" + day.replaceAll("-", "");
+  let d;
+  for (let i = 1; !d; i++) {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw 0;
+      d = await r.json();
+    } catch {
+      if (i === 3) throw Error("連不到證交所,或被暫時限流,請幾分鐘後再試");
+      await sleep(3000 * i);
+    }
+  }
+  if (d.stat !== "OK") {
+    if (String(d.stat).includes("沒有符合條件")) return null;
+    throw Error("證交所回應異常:" + d.stat);
+  }
+  const table = (...need) => (d.tables || []).find(t => t.fields && need.every(n => t.fields.includes(n)));
+  const qt = table("證券代號", "收盤價", "成交金額"), it = table("指數", "收盤指數");
+  const row = it && it.data.find(r => String(r[it.fields.indexOf("指數")]).trim() === "發行量加權股價指數");
+  const index = row && num(row[it.fields.indexOf("收盤指數")]);
+  if (!qt || !index) throw Error("證交所資料格式改變");
+  const [c, n, p, v] = ["證券代號", "證券名稱", "收盤價", "成交金額"].map(f => qt.fields.indexOf(f));
+  const quotes = {};
+  for (const r of qt.data) {
+    const code = String(r[c]).trim();
+    if (isStock(code) && num(r[p])) quotes[code] = [String(r[n]).trim(), num(r[p]), Math.round((num(r[v]) || 0) / 1e4)];
+  }
+  if (!Object.keys(quotes).length) throw Error("證交所沒有回傳個股資料");
+  return {index, quotes};
+}
+function addDay(day, {index, quotes}) {
+  const n = S.days.length;
+  S.days.push(day); S.idx.push(index);
+  for (const code in quotes) {
+    const [name, close, value] = quotes[code];
+    const q = S.q[code] ||= [name, "T", Array(n).fill(null), Array(n).fill(null)];
+    q[0] = name; q[1] = "T"; q[2][n] = close; q[3][n] = value;
+  }
+  for (const q of Object.values(S.q)) for (const a of [q[2], q[3]]) {
+    if (a.length <= n) a.push(null);
+    if (a.length > KEEP) a.splice(0, a.length - KEEP);
+  }
+  for (const a of [S.days, S.idx]) if (a.length > KEEP) a.splice(0, a.length - KEEP);
+}
+async function update() {
+  $("go").disabled = true;
+  let added = 0;
+  try {
+    const DAY = 864e5, today = Date.parse(new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10));
+    const start = Math.max(Date.parse(S.days.at(-1)) + DAY, today - 60 * DAY);
+    let first = true;
+    for (let t = start; t <= today; t += DAY) {
+      const day = new Date(t).toISOString().slice(0, 10), wd = new Date(t).getUTCDay();
+      if (wd === 0 || wd === 6) continue;
+      $("msg").textContent = "更新中:" + day;
+      if (!first) await sleep(3000);
+      first = false;
+      const res = await fetchDay(day);
+      if (res) { addDay(day, res); added++; save(); }
+    }
+    $("msg").textContent = added ? `完成:新增 ${added} 個交易日,最新 ${S.days.at(-1)}`
+                                 : `已是最新,最近一個有收盤資料的交易日是 ${S.days.at(-1)}`;
+  } catch (e) { $("msg").textContent = `更新失敗:${e.message}` + (added ? `(已先存下 ${added} 天)` : ""); }
+  render();
+  $("go").disabled = false;
+}
+
+// ---------- 匯入集保 ----------
+function importChips(text) {
+  const acc = {}; let day = null;
+  for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/).slice(1)) {
+    const r = line.split(",");
+    if (r.length < 6) continue;
+    const code = r[1].trim(), level = +r[2], pct = num(r[5]) || 0;
+    if (!isStock(code) || !/^\d{8}$/.test(r[0].trim())) continue;
+    day = r[0].trim();
+    const a = acc[code] ||= [0, 0];
+    if (level >= 1 && level <= 8) a[0] += pct; else if (level >= 12 && level <= 15) a[1] += pct;
+  }
+  if (!day || Object.keys(acc).length < 500) throw Error("這不是集保股權分散表的檔案");
+  for (const c in acc) acc[c] = acc[c].map(x => +x.toFixed(2));
+  S.chips[day] = {...S.chips[day], ...acc};
+  return day;
+}
+
+// ---------- 規則 ----------
+const tick = p => p < 10 ? .01 : p < 50 ? .05 : p < 100 ? .1 : p < 500 ? .5 : p < 1000 ? 1 : 5;
+const tickDown = p => +(Math.floor(p / tick(p) + 1e-6) * tick(p)).toFixed(2);
+const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+function compute() {
+  const n = S.days.length, ma = avg(S.idx.slice(-20)), bull = S.idx.at(-1) > ma;
+  const weeks = Object.keys(S.chips).sort().slice(-4), otcEnd = S.days.indexOf(S.otcDay) + 1;
+  const out = {day: S.days.at(-1), index: S.idx.at(-1), ma, bull, weeks, picks: [], watch: [], unknown: [], liquid: 0};
+  const capital = S.capital ?? 1e6;
+  for (const code in S.q) {
+    const [name, mkt, C, V] = S.q[code], end = mkt === "O" ? otcEnd : n;
+    if (end < 21) continue;
+    const c = C.slice(end - 21, end), v = V.slice(end - 20, end);
+    if (c.some(x => x == null) || avg(v) < MIN_VALUE) continue;
+    out.liquid++;
+    const close = c[20], ma20 = avg(c.slice(1)), prev = Math.max(...c.slice(0, 20));
+    const breakout = close > ma20 && close > prev;
+    const w = weeks.map(k => S.chips[k][code]);
+    if (w.length < 4 || w.some(x => !x)) { if (breakout) out.unknown.push(code + " " + name); continue; }
+    if (!(w[1][0] < w[0][0] - 1e-9 && w[2][0] < w[1][0] - 1e-9 && w[3][0] < w[2][0] - 1e-9 && w[3][1] > w[0][1] + 1e-9)) continue;
+    const low = +(prev + tick(prev)).toFixed(2), high = Math.max(low, tickDown(prev * 1.05));
+    const stop = tickDown(ma20), risk = capital * (bull ? .01 : .005);
+    const shares = high > stop ? Math.floor(Math.min(risk / (high - stop), capital * .2 / high)) : 0;
+    (breakout ? out.picks : out.watch).push({code, name, otc: mkt === "O", close, low, high,
+      trim: tickDown(avg(c.slice(-5))), stop, loss: stop / high - 1, shares, first: Math.floor(shares / 3),
+      retail: w[3][0], rchg: w[3][0] - w[0][0], big: w[3][1], bchg: w[3][1] - w[0][1], value: avg(v) / 1e4,
+      jump: c.some((x, i) => i && Math.abs(x / c[i - 1] - 1) > .105),
+      action: close < low ? "尚未突破" : close <= high ? "區間內可買" : "已超過,等拉回"});
+  }
+  for (const k of ["picks", "watch"]) out[k].sort((a, b) => b.bchg - a.bchg);
+  return out;
+}
+
+// ---------- 畫面 ----------
+const f2 = x => x.toFixed(2), sg = x => (x >= 0 ? "+" : "") + x.toFixed(2);
+const COLS = [["代號", r => r.code], ["名稱", r => r.name], ["收盤", r => f2(r.close)], ["狀態", r => r.action],
+  ["上車起", r => f2(r.low)], ["上車上限", r => f2(r.high)], ["獲利後減碼(5日線)", r => f2(r.trim)],
+  ["全部下車(月線)", r => f2(r.stop)], ["到下車價跌幅", r => (r.loss * 100).toFixed(1) + "%"],
+  ["股數上限", r => r.shares], ["第一筆", r => r.first], ["散戶%", r => f2(r.retail)], ["散戶3週變化", r => sg(r.rchg)],
+  ["大戶%", r => f2(r.big)], ["大戶3週變化", r => sg(r.bchg)], ["日均成交(億)", r => f2(r.value)],
+  ["備註", r => r.jump ? "近期有除權息/減資,均線失真" : ""]];
+function table(rows) {
+  if (!rows.length) return "<p>沒有符合的股票。</p>";
+  return `<div class="s"><table><tr>${COLS.map(c => `<th>${c[0]}</th>`).join("")}</tr>` +
+    rows.map(r => `<tr>${COLS.map(c => `<td>${esc(c[1](r))}</td>`).join("")}</tr>`).join("") + "</table></div>";
+}
+const ymd = w => Date.parse(`${w.slice(0, 4)}-${w.slice(4, 6)}-${w.slice(6)}`);
+function render() {
+  const r = window.result = compute(), stale = S.otcDay < r.day, warn = [];
+  const now = rows => stale ? rows.filter(x => !x.otc) : rows;
+  if (r.weeks.length < 4) warn.push("集保資料不足 4 週,無法判斷籌碼。");
+  else {
+    if (Date.parse(r.day) - ymd(r.weeks[3]) > 8 * 864e5) warn.push(`籌碼停在 ${r.weeks[3]},已超過一週,請下載並匯入新的集保檔。`);
+    if (r.weeks.some((w, i) => i && ymd(w) - ymd(r.weeks[i - 1]) > 10 * 864e5)) warn.push("集保資料中間有缺週,連 3 週的判斷不準。");
+  }
+  if (!canSave) warn.push("這個瀏覽器不允許儲存,關閉網頁後更新過的資料會消失。");
+  let h = warn.map(w => `<p class="warn">${esc(w)}</p>`).join("");
+  h += `<p>股價日期 <b>${r.day}</b>。加權指數 ${f2(r.index)},月線 ${f2(r.ma)}:${r.bull ? "月線之上,可積極" : "月線之下,股數已減半,不用槓桿"}。
+    籌碼期間 ${r.weeks[0] || "無"} 至 ${r.weeks.at(-1) || "無"}。流動性達標 ${r.liquid} 檔。</p>`;
+  h += `<h2>候選:籌碼與突破都符合(${now(r.picks).length})</h2>` + table(now(r.picks));
+  if (r.unknown.length) h += `<p>已突破但籌碼資料不全,未判斷:${esc(r.unknown.join("、"))}</p>`;
+  if (stale) h += `<h2>上櫃候選:股價停在 ${S.otcDay},請自行查最新價</h2>` + table(r.picks.filter(x => x.otc));
+  h += `<h2>觀察:籌碼符合、尚未突破(${now(r.watch).length})</h2><p>只涵蓋已有 4 週籌碼資料的股票;每週匯入,4 週後涵蓋全市場。</p>` + table(now(r.watch));
+  $("out").innerHTML = h;
+}
+$("cap").value = S.capital ?? 1e6;
+$("cap").oninput = e => { const v = +e.target.value; if (v > 0) { S.capital = v; save(); render(); } };
+$("go").onclick = update;
+$("file").onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try { const d = importChips(await file.text()); save(); $("msg").textContent = `已匯入 ${d} 的籌碼`; }
+  catch (err) { $("msg").textContent = "匯入失敗:" + err.message; }
+  e.target.value = "";
+  render();
+};
+render();
+</script>
+</html>

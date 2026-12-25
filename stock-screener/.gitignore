@@ -1,3 +1,5 @@
 cache.sqlite
 output/
 __pycache__/
+stock-screener.html
+cache.sqlite-*
