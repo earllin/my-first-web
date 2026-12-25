@@ -1,3 +1,4 @@
+import argparse
 import json
 import tempfile
 import threading
@@ -40,6 +41,12 @@ class Rules(unittest.TestCase):
         self.assertFalse(st["2222"]["breakout"])
         self.assertNotIn("3333", st)
 
+    def test_bad_arguments(self):
+        for low, high, text in ((1, 9e9, "0"), (1, 9e9, "-5"), (1, float("inf"), "nan"), (1, float("inf"), "inf"), (0, 1, "5")):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                s.number(low, high)(text)
+        self.assertEqual(s.number(1, 65535, int)("8765"), 8765)
+
     def test_jump_flag(self):
         self.prices("1111", [100] * 10 + [50] * 11)
         self.assertTrue(s.price_stats(self.db, "2026-01-21", 0)["1111"]["jump"])
@@ -54,6 +61,10 @@ class Rules(unittest.TestCase):
         self.assertEqual((m["index"], m["bull"], m["attack"]), (120, True, False))
         p = s.screen(self.db, s.price_stats(self.db, m["day"], 0), WEEKS, m, 1e6, .01)[0]
         self.assertEqual((p[0]["shares"], p[0]["action"]), (0, "防守,只觀察"))
+        self.prices("2222", [100] * 21)             # 未突破者維持原本的狀態文字
+        self.chips("2222", [30, 29, 28, 27], [50, 51, 51, 52])
+        w = s.screen(self.db, s.price_stats(self.db, m["day"], 0), WEEKS, m, 1e6, .01)[1]
+        self.assertEqual((w[0]["shares"], w[0]["action"]), (0, "尚未突破"))
         self.db.execute("delete from hist")
         self.assertFalse(s.market_state(self.db)["attack"])     # 資料不足視為防守
 

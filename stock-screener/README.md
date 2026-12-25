@@ -65,4 +65,4 @@ python screener.py --serve --capital 1000000
 - 觀察名單要每週執行、累積 4 週集保資料後才涵蓋全市場。
 - 興櫃不在範圍內。
 
-資料來源:證交所、櫃買中心、集保結算所。測試:`python test_screener.py`
+資料來源:證交所、櫃買中心、集保結算所。測試:`python test_screener.py`,瀏覽器測試:`node test_browser.js`(需要 playwright)

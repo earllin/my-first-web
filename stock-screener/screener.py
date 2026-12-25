@@ -437,7 +437,8 @@ def screen(db, stats, weeks, market, capital, risk):
                                                risk if market["bull"] else risk / 2)
             if not market["attack"]:
                 r["shares"] = r["first"] = 0
-                r["action"] = "防守,只觀察"
+                if s["breakout"]:
+                    r["action"] = "防守,只觀察"
             (picks if s["breakout"] else watch).append(r)
     for x in (picks, watch):
         x.sort(key=lambda r: -r["big_chg"])
@@ -687,14 +688,24 @@ def serve(args):
         pass
 
 
+def number(low, high=math.inf, kind=float):
+    """命令列數值檢查:須大於等於 low、小於等於 high,且不可為 nan 或無限大。"""
+    def check(text):
+        v = kind(text)
+        if not (low <= v <= high and math.isfinite(v)):
+            raise argparse.ArgumentTypeError(f"{text} 超出範圍")
+        return v
+    return check
+
+
 def main():
     p = argparse.ArgumentParser(description="台股挑股:鱷魚口籌碼 + 20 日新高")
     p.add_argument("--serve", action="store_true", help="開啟有更新按鈕的本機網頁")
-    p.add_argument("--port", type=int, default=8765, help="網頁埠號(預設 8765)")
-    p.add_argument("--capital", type=float, default=1_000_000, help="總資金(預設 100 萬)")
-    p.add_argument("--risk", type=float, default=0.01, help="單筆最大虧損比例(預設 0.01)")
-    p.add_argument("--min-value", type=float, default=5e7, help="20 日均成交金額下限(預設 5000 萬)")
-    p.add_argument("--delay", type=float, default=3, help="每次連線間隔秒數(預設 3,太短會被封鎖)")
+    p.add_argument("--port", type=number(1, 65535, int), default=8765, help="網頁埠號(預設 8765)")
+    p.add_argument("--capital", type=number(1), default=1_000_000, help="總資金(預設 100 萬)")
+    p.add_argument("--risk", type=number(0.0001, 1), default=0.01, help="單筆最大虧損比例(預設 0.01)")
+    p.add_argument("--min-value", type=number(0), default=5e7, help="20 日均成交金額下限(預設 5000 萬)")
+    p.add_argument("--delay", type=number(0), default=3, help="每次連線間隔秒數(預設 3,太短會被封鎖)")
     p.add_argument("--db", type=Path, default=HERE / "cache.sqlite")
     p.add_argument("--out", type=Path, default=HERE / "output")
     a = p.parse_args()

@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""產生瀏覽器測試用的固定假資料,由 test_browser.js 呼叫。不連網。"""
+import json
+import random
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import build_html
+import screener as s
+
+LAST = date(2026, 6, 18)    # 週四;隔天當作「今天」且休市
+CAPITAL, RISK, COUNT = 1_000_000, 0.01, 600
+WEEKS = ["20260522", "20260529", "20260605", "20260612"]
+INDEX = {   # 第 i 天(0~79)的加權指數
+    "attack": lambda i: 20000 + 50 * i,
+    "half": lambda i: 20000 + 50 * i - (900 if i > 76 else 0),
+    "defend": lambda i: 24000 - 50 * i,
+}
+
+
+def weekdays(n):
+    out, d = [], LAST
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d.isoformat())
+        d -= timedelta(days=1)
+    return out[::-1]
+
+
+def make_db(index):
+    rnd, db, days = random.Random(7), s.open_db(":memory:"), weekdays(80)
+    db.executemany("insert into hist values(?,?)", [(d, index(i)) for i, d in enumerate(days)])
+    db.executemany("insert into days values(?,?)", [(d, index(i)) for i, d in enumerate(days)][-45:])
+    for k in range(COUNT):
+        code, price = str(1101 + k), rnd.choice([8, 30, 80, 300, 700, 1500])
+        volume = rnd.choice([1000, 6000, 30000]) * 10000     # 部分股票流動性不足
+        for d in days[-45:]:
+            price *= 1 + rnd.gauss(0.002, 0.015)
+            db.execute("insert into quotes values(?,?,?,?,?)", (d, code, f"測試{k}", round(price, 2), volume))
+        step = rnd.choice([-0.5, -0.5, 0.3])
+        retail, big = rnd.uniform(20, 40), rnd.uniform(40, 55)
+        for i, w in enumerate(WEEKS):
+            db.execute("insert into chips values(?,?,?,?)",
+                       (w, code, round(retail + i * step, 2), round(big - i * step, 2)))
+    return db
+
+
+def expected(db, otc):
+    m = s.market_state(db)
+    picks, watch, unknown = s.screen(db, s.price_stats(db, m["day"], 5e7), WEEKS, m, CAPITAL, RISK)
+    f = lambda rows: sorted([r["code"], r["close"], r["buy_low"], r["buy_high"], r["trim"], r["stop"],
+                             r["shares"], r["first"], r["action"], r["code"] in otc] for r in rows)
+    return {"day": m["day"], "attack": bool(m["attack"]), "bull": bool(m["bull"]),
+            "picks": f(picks), "watch": f(watch), "unknown": len(unknown)}
+
+
+def twse_reply(db, day):
+    """仿證交所 MI_INDEX 的回應格式。"""
+    rows = db.execute("select code, name, close, value from quotes where day=?", (day,)).fetchall()
+    index = db.execute("select idx from days where day=?", (day,)).fetchone()[0]
+    return {"stat": "OK", "tables": [
+        {"fields": ["指數", "收盤指數"], "data": [["發行量加權股價指數", f"{index:,.2f}"]]},
+        {"fields": ["證券代號", "證券名稱", "成交金額", "收盤價"],
+         "data": [[c, n, f"{v:,.0f}", f"{p:,.2f}"] for c, n, p, v in rows if int(c) % 4]}]}
+
+
+def main(out):
+    codes = {str(1101 + k) for k in range(COUNT)}
+    twse = {c for c in codes if int(c) % 4}
+    result = {}
+    for name, index in INDEX.items():
+        db = make_db(index)
+        build_html.build(db, twse, out / f"{name}.html")
+        result[name] = expected(db, codes - twse)
+    # 更新測試:少最後兩天股價與最後一週籌碼,由網頁自己補上
+    db = make_db(INDEX["attack"])
+    days = weekdays(2)
+    replies = {d.replace("-", ""): twse_reply(db, d) for d in days}
+    lines = ["資料日期,證券代號,持股分級,人數,股數,占集保庫存數比例%"]
+    for code, retail, big in db.execute("select code, retail, big from chips where day=?", (WEEKS[-1],)):
+        for level, pct in ((1, retail - 5), (8, 5), (9, 1), (12, big - 9), (15, 9), (17, 100)):
+            lines.append(f"{WEEKS[-1]},{code},{level},1,1,{pct:.2f}")
+    (out / "tdcc.csv").write_text("\n".join(lines), encoding="utf-8")
+    (out / "wrong.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    db.execute("delete from chips where day=?", (WEEKS[-1],))
+    build_html.build(db, twse, out / "cut.html", 2)
+    (out / "expected.json").write_text(json.dumps(
+        {"states": result, "replies": replies, "days": days, "today": (LAST + timedelta(days=1)).isoformat()},
+        ensure_ascii=False), encoding="utf-8")
+
+
+def serve(out, port):
+    """本機網頁版:用假的更新程式,第二次按會失敗。"""
+    runs = []
+
+    def runner(args, log):
+        runs.append(1)
+        log("測試中")
+        import time
+        time.sleep(1)
+        if len(runs) > 1:
+            raise s.DataError("模擬失敗")
+        (args.out / "picks-2026-06-18.html").write_text(
+            f'<meta charset="utf-8"><h1>報告 {len(runs)}</h1>', encoding="utf-8")
+        log("完成")
+
+    s.make_server(s.App(SimpleNamespace(out=out), runner), port).serve_forever()
+
+
+if __name__ == "__main__":
+    target = Path(sys.argv[1])
+    serve(target, int(sys.argv[2])) if len(sys.argv) > 2 else main(target)
