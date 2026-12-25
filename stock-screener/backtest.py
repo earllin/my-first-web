@@ -26,7 +26,7 @@ SEED = 20261225
 
 
 def open_db():
-    db = sqlite3.connect(s.HERE / "backtest.sqlite")
+    db = sqlite3.connect(s.HERE / "backtest.sqlite", timeout=60)
     db.executescript("""
       create table if not exists px(day text, code text, o real, h real, l real, c real, v real,
                                     primary key(day, code));
@@ -44,7 +44,7 @@ def open_db():
 
 def roc(t):
     y, m, d = re.split(r"\D+", t.strip())[:3]
-    return f"{int(y) + 1911}-{int(m):02}-{int(d):02}"
+    return f"{int(y) + (1911 if int(y) < 1911 else 0)}-{int(m):02}-{int(d):02}"
 
 
 def otc_index(db, c, start, end):
@@ -224,7 +224,8 @@ def walk(x, n, start, check=lambda i: True):
         prev = signal(x, i)
         t = trade(x, i, prev) if prev and check(i) else None
         if t:
-            out.append((i, *t))
+            if not any(j in x.bad for j in range(t[0], t[1] + 1)):  # 持有期間有分割或減資,報酬算不準,不計
+                out.append((i, *t))
             i = t[1]
         else:
             i += 1
@@ -239,6 +240,7 @@ def chips(db, market, minutes, delay):
     client = s.Client(delay)
     q = s.TdccQuery(client)
     db.executemany("insert or ignore into weeks values(?)", [(d,) for d in q.dates])
+    db.commit()
     weeks = [r[0] for r in db.execute("select day from weeks order by day")]
     days, X = load(db)
     listed = {r[0] for r in db.execute("select code from listed")}
@@ -257,7 +259,8 @@ def chips(db, market, minutes, delay):
         def get(w):
             if w not in cache:
                 cache[w] = v = q.fetch(code, w) or (None, None)
-                db.execute("insert into chips values(?,?,?,?)", (w, code, *v))
+                db.execute("insert or replace into chips values(?,?,?,?)", (w, code, *v))
+                db.commit()     # 不在等待網路時占住資料庫
             return cache[w] if cache[w][0] is not None else None
 
         # 查每個訊號日,讓「籌碼符合」與「不符合」都能比較
