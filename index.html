@@ -1,2 +1,50 @@
-index.html
-<h1>Hello World</h1>
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蒼嵐戰紀</title>
+<meta name="claude:search" content="蒼嵐戰紀是一款原創的回合制戰國策略網頁遊戲。玩家率領曹操、孫權、劉備或袁紹等三國人物，經營城下町、招募武將，在台灣地形的 3D 六角格戰場上行軍、攻城、施展戰法與計略，取得九座城池即成就霸業。類型接近歷史模擬戰略遊戲。">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="map" aria-label="3D 戰略地圖"></canvas>
+  <div id="labels"></div>
+</div>
+<header>
+  <div id="status"></div>
+  <nav>
+    <button id="btn-home">形勢</button>
+    <button id="btn-officers">武將</button>
+    <button id="btn-sound"></button>
+    <button id="btn-help">說明</button>
+    <button id="btn-new">新局</button>
+  </nav>
+</header>
+<aside id="panel" hidden></aside>
+<canvas id="mini" width="200" height="380" aria-label="台灣小地圖"></canvas>
+<div id="log"></div>
+<div id="hint" role="status"></div>
+<div id="actions" hidden></div>
+<div id="turn">
+  <button id="btn-auto">全部委任</button>
+  <button id="btn-next">下一個待命</button>
+  <button id="btn-end">結束本月</button>
+</div>
+<div id="play" hidden><span id="play-t"></span><button id="btn-speed"></button><button id="btn-skip">略過</button></div>
+<div id="cutin" hidden></div>
+<div id="banner" hidden></div>
+<div id="modal" hidden><div id="dialog" role="dialog" aria-modal="true"></div></div>
+<div id="loading">展開輿圖中…</div>
+<script src="vendor/three.min.js"></script>
+<script src="js/data.js"></script>
+<script src="js/geo.js"></script>
+<script src="js/core.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/portrait.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/scene.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
