@@ -135,7 +135,9 @@
   AI.endTurn = function (s) {
     const events = [];
     s.units.filter(u => u.f === s.player && u.stun).forEach(u => { u.stun = 0; });
-    for (const f of ['chi', 'qing', 'xuan', 'jin', 'n']) {
+    // 行動順序逐月輪替，避免固定的先手優勢
+    const all = ['chi', 'qing', 'xuan', 'jin'], k = s.turn % 4;
+    for (const f of [...all.slice(k), ...all.slice(0, k), 'n']) {
       if (f !== s.player && !s.over) events.push(...AI.factionTurn(s, f));
     }
     C.endMonth(s);

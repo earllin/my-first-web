@@ -43,8 +43,8 @@
       const own = f !== 'n';
       const capital = i < 4;
       s.cities.push({
-        id: i, name, q, r, f, gold: own ? 2000 : 600, food: own ? 24000 : 12000,
-        troops: own ? (capital ? 8000 : 5000) : 3500 + ((i * 7) % 4) * 500, train: own ? 60 : 45, order: 80,
+        id: i, name, q, r, f, gold: own ? D.START[f][2] : 600, food: own ? 24000 : 12000,
+        troops: own ? D.START[f][capital ? 0 : 1] : D.GARRISON[name] || 4000, train: own ? 60 : 45, order: 80,
         wall: own ? 2500 : 1800, wallMax: own ? 2500 : 1800,
         plots: own ? ['farm:1', 'market:1', null, null, 'barracks:1', null, null, null, null] : ['farm:1', 'market:1', null, null, null, null, null, null, null],
       });
@@ -276,7 +276,7 @@
     if (u.type === 'bow' && C.hasSkill(s, u.officers, '神射')) atk *= 1.2;
     return { atk: atk * k, def: def * k };
   }
-  function reduce(s, f, ids) { return (C.hasSkill(s, ids, '鐵壁') ? 0.85 : 1) * (f === 'xuan' ? 0.92 : 1); }
+  function reduce(s, f, ids) { return (C.hasSkill(s, ids, '鐵壁') ? 0.85 : 1) * (f === 'xuan' ? 1 - D.SHU_GUARD : 1); }
   function hit(s, atk, def, troops) {
     return Math.round(Math.sqrt(Math.max(troops, 0)) * 15 * (atk / (def + 20)) * (0.9 + C.rand(s) * 0.2));
   }
@@ -498,7 +498,7 @@
     for (const c of s.cities) {
       const inc = C.income(s, c);
       if (c.f !== 'n') { c.gold += inc.gold; c.food += inc.food; }
-      else { c.troops = Math.min(6000, c.troops + 120); c.food = Math.max(c.food, 8000); c.wall = Math.min(c.wallMax, c.wall + 80); }
+      else { c.troops = Math.max(c.troops, Math.min(6000, c.troops + 120)); c.food = Math.max(c.food, 8000); c.wall = Math.min(c.wallMax, c.wall + 80); }
       c.food -= inc.upkeep;
       if (c.food < 0) { c.food = 0; c.troops = Math.round(c.troops * 0.85); c.order = clamp(c.order - 10, 0, 100); }
       c.wall = Math.min(c.wallMax, c.wall + 60);
