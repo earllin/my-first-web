@@ -294,6 +294,24 @@ def summary(name, trades, bench):
           f"超額 {st.mean(x):+.2%} [{ci(1)}]")
 
 
+def difference(name, a, b):
+    """兩組平均報酬的差,以進場週為單位重抽,兩組共用同一批週。"""
+    if not a or not b:
+        return print(f"{name}: 樣本不足")
+    groups = {}
+    for k, rows in enumerate((a, b)):
+        for t in rows:
+            groups.setdefault(t[1] // 5, ([], []))[k].append(t[3])
+    g, rnd, boot = list(groups.values()), random.Random(1), []
+    while len(boot) < 2000:
+        z = [rnd.choice(g) for _ in g]
+        x, y = [v for q in z for v in q[0]], [v for q in z for v in q[1]]
+        if x and y:
+            boot.append(st.fmean(x) - st.fmean(y))
+    boot.sort()
+    print(f"{name}: {st.fmean(t[3] for t in a) - st.fmean(t[3] for t in b):+.2%} [{boot[50]:+.2%}~{boot[1949]:+.2%}]")
+
+
 def report(db):
     days, X = load(db)
     weeks = [r[0] for r in db.execute("select day from weeks order by day")]
@@ -332,6 +350,15 @@ def report(db):
                        ("前半年", [t for t in ok if t[0] < mid]), ("後半年", [t for t in ok if t[0] >= mid]),
                        ("拿掉最賺的 5 筆", top[5:])):
         summary("  C " + name, rows, bench)
+    # 季線開關與主程式相同:一律看加權指數,資料滿 60 天才有判定
+    tw = ix["T"]
+    up = lambda t: tw[t[0]] > sum(tw[t[0] - 59:t[0] + 1]) / 60
+    late = [t for t in ok if t[0] >= 59]
+    summary("  C 有季線可比的期間", late, bench)
+    summary("  C 大盤在季線上(開關開啟)", [t for t in late if up(t)], bench)
+    summary("  C 大盤在季線下(開關擋掉)", [t for t in late if not up(t)], bench)
+    difference("  C 減 D(鱷魚口的貢獻)", ok, no)
+    difference("  C 季線上減季線下", [t for t in late if up(t)], [t for t in late if not up(t)])
     why = {}
     for t in ok:
         why.setdefault(t[4], []).append(t[3])
