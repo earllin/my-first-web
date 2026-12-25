@@ -298,7 +298,7 @@
   let started = false;
   function newDialog() {
     const lead = f => C.newGame(f, 1).officers.find(o => o.name === D.FACTIONS[f].ruler);
-    modal(`<h1>蒼嵐戰紀</h1><p>烽火燃遍寶島，四方豪傑並起。選擇你的旗幟，取得 ${D.WIN_CITIES} 座城池，成就霸業。</p><div class="pick">${Object.entries(D.FACTIONS).filter(([k]) => k !== 'n').map(([k, F]) => `<button data-f="${k}" style="--c:${F.color}">${portrait(lead(k))}<div><b>${F.name}　${F.ruler}</b>${F.motto}<em>${F.perk}</em></div></button>`).join('')}</div>${started ? '<button>返回目前戰局</button>' : ''}`,
+    modal(`<h1>蒼嵐戰紀</h1><p>三國群雄逐鹿寶島。選擇你的旗幟，取得 ${D.WIN_CITIES} 座城池，成就霸業。</p><div class="pick">${Object.entries(D.FACTIONS).filter(([k]) => k !== 'n').map(([k, F]) => `<button data-f="${k}" style="--c:${F.color}">${portrait(lead(k))}<div><b>${F.name}　${F.ruler}</b>${F.motto}<em>${F.perk}</em></div></button>`).join('')}</div>${started ? '<button>返回目前戰局</button>' : ''}`,
       d => { if (d.f) { started = true; start(C.newGame(d.f, (Date.now() % 2147483647) || 1)); save(); toast('點選我方城池下達指令'); } });
   }
   function helpDialog() {

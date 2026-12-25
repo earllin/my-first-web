@@ -38,7 +38,7 @@
 
   /* ---------- 開局 ---------- */
   C.newGame = function (player, seed) {
-    const s = { v: 1, mv: 3, seed: seed | 0 || 1, player, turn: 0, map: C.buildMap(), cities: [], officers: [], units: [], fires: [], log: [], over: null, nextId: 1 };
+    const s = { v: 1, mv: 4, seed: seed | 0 || 1, player, turn: 0, map: C.buildMap(), cities: [], officers: [], units: [], fires: [], log: [], over: null, nextId: 1 };
     D.CITIES.forEach(([name, q, r, f], i) => {
       const own = f !== 'n';
       const capital = i < 4;
@@ -423,8 +423,10 @@
 
   // 舊存檔換上新地圖：城池依序對應到新地點，野外部隊全數回城
   C.upgrade = function (s) {
-    if (s.mv === 3) return s;
-    s.map = C.buildMap(); s.mv = 3; s.fires = [];
+    if (s.mv === 4) return s;
+    s.officers.forEach((o, i) => { [o.name, o.lead, o.war, o.int, o.pol, o.skill] = D.OFFICERS[i]; });
+    if (s.mv === 3) { s.mv = 4; return s; }
+    s.map = C.buildMap(); s.mv = 4; s.fires = [];
     s.cities.forEach((c, i) => { [c.name, c.q, c.r] = D.CITIES[i]; });
     s.units.slice().forEach(u => {
       const home = s.cities.filter(c => c.f === u.f).sort((a, b) => C.dist(a, u) - C.dist(b, u))[0];
