@@ -3,3 +3,4 @@ output/
 __pycache__/
 stock-screener.html
 cache.sqlite-*
+backtest.sqlite*

@@ -205,6 +205,49 @@ def open_db(path):
     return db
 
 
+def fetch_spark(client, symbols, now):
+    """Yahoo 近一個月收盤價 -> {代碼: {日期: 收盤}}。盤中價不算收盤,14:00 前不收當天。"""
+    q = urllib.parse.urlencode({"symbols": ",".join(symbols), "range": "1mo", "interval": "1d"})
+    out = {}
+    for sym, d in client.json(f"https://query1.finance.yahoo.com/v8/finance/spark?{q}").items():
+        if not isinstance(d, dict):
+            continue
+        for t, c in zip(d.get("timestamp") or [], d.get("close") or []):
+            when = datetime.fromtimestamp(t, now.tzinfo)
+            if c and (when.date() < now.date() or now.hour >= 14):
+                out.setdefault(sym, {})[when.date().isoformat()] = round(c, 2)
+    return out
+
+
+def yahoo_fill(db, client, now, log):
+    """官方來源抓不到時,用 Yahoo 補上快取最後一天之後的收盤價(沒有成交金額)。"""
+    last = db.execute("select max(day) from days where idx is not null").fetchone()[0]
+    if not last:
+        raise DataError("第一次執行需要官方資料,無法只用 Yahoo")
+    index = {d: c for d, c in fetch_spark(client, ["^TWII"], now).get("^TWII", {}).items() if d > last}
+    if not index:
+        return
+    names = dict(db.execute("select code, name from quotes where day=?", (last,)))
+    rows, codes = [], sorted(names)
+    for suffix in (".TW", ".TWO"):      # 先當上市查,查不到的再當上櫃查
+        missing = []
+        for i in range(0, len(codes), 20):
+            log(f"  Yahoo {'上市' if suffix == '.TW' else '上櫃'}({i}/{len(codes)})")
+            part = codes[i:i + 20]
+            got = fetch_spark(client, [c + suffix for c in part], now)
+            for c in part:
+                if c + suffix in got:
+                    rows += [(d, c, names[c], p, None) for d, p in got[c + suffix].items() if d in index]
+                else:
+                    missing.append(c)
+        codes = missing
+    if len({r[1] for r in rows}) < len(names) * 0.8:
+        raise DataError("Yahoo 回傳的股票太少,這次不採用")
+    db.executemany("insert or replace into quotes values(?,?,?,?,?)", rows)
+    db.executemany("insert or replace into days values(?,?)", index.items())
+    db.commit()
+
+
 def update_prices(db, client, today, need, log=print):
     day, got, tried = today, 0, 0
     while got < need:
@@ -276,7 +319,8 @@ def price_stats(db, last_day, min_value):
         if len(rows) < HIGH_DAYS + 1 or rows[-1][2] != last_day:
             continue
         close = [r[3] for r in rows]
-        value = sum(r[4] for r in rows[-20:]) / 20
+        values = [r[4] for r in rows[-20:] if r[4] is not None]     # Yahoo 補的日子沒有成交金額
+        value = sum(values) / len(values) if values else 0
         if value < min_value:
             continue
         ma = sum(close[-MA_DAYS:]) / MA_DAYS
@@ -430,7 +474,11 @@ def run(a, log=print):
     try:
         log("1/3 更新日收盤")
         today = datetime.now(timezone(timedelta(hours=8)))
-        update_prices(db, client, today.date(), HIGH_DAYS + 1, log)
+        try:
+            update_prices(db, client, today.date(), HIGH_DAYS + 1, log)
+        except DataError as e:
+            log(f"官方股價抓取失敗,改用 Yahoo:{e}")
+            yahoo_fill(db, Client(min(a.delay, 1)), today, log)
         market = market_state(db)
         stats = price_stats(db, market["day"], a.min_value)
         breakout = sorted(c for c, s in stats.items() if s["breakout"])

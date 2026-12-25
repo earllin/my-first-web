@@ -15,7 +15,7 @@ def build(db, twse_codes, out, drop_days=0):
         if day in pos:
             r = q.setdefault(code, [name, "T" if code in twse_codes else "O",
                                     [None] * len(days), [None] * len(days)])
-            r[2][pos[day]], r[3][pos[day]] = close, round(value / 1e4)
+            r[2][pos[day]], r[3][pos[day]] = close, None if value is None else round(value / 1e4)
     weeks = [r[0] for r in db.execute("select distinct day from chips order by day desc limit 4")][::-1]
     chips = {w: {c: [round(r, 2), round(b, 2)] for c, r, b in db.execute(
         "select code, retail, big from chips where day=?", (w,)) if c in q} for w in weeks}

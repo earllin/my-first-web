@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import backtest as b
 import screener as s
 
 WEEKS = ["20261127", "20261204", "20261211", "20261218"]
@@ -100,6 +101,37 @@ class Parsers(unittest.TestCase):
                        ["1234", "無成交", "--", "0"]]}]
         self.assertEqual(s.parse_quotes(t, ("代號", "名稱", "收盤", "成交金額")),
                          [("2330", "台積電", 1000.5, 9)])
+
+
+class Backtest(unittest.TestCase):
+    def stock(self, closes, opens=None, ex=()):
+        days = [f"2026-01-{i + 1:02}" for i in range(len(closes))]
+        rows = [(d, o, max(o, c), min(o, c), c, 1e8) for d, c, o in zip(days, closes, opens or closes)]
+        return b.Stock(rows, list(ex), {d: i for i, d in enumerate(days)}, len(days))
+
+    def test_buy_next_open_and_exit_after_3_days(self):
+        # 第 20 天突破;隔天開盤 102 買;3 天沒脫離成本,再隔天開盤 101 賣
+        x = self.stock([100] * 20 + [101, 102, 102, 102, 101], [100] * 21 + [102, 102, 102, 101])
+        self.assertEqual(b.signal(x, 20), 100)
+        i, o, ret, why = b.trade(x, 20, 100)
+        self.assertEqual((i, o, why), (21, 24, "3天沒脫離成本"))
+        self.assertAlmostEqual(ret, 101 * (1 - .001425 - .003) / (102 * 1.001425) - 1)
+
+    def test_no_chase(self):
+        x = self.stock([100] * 20 + [104, 110], [100] * 21 + [108])
+        self.assertIsNone(b.trade(x, 20, 100))
+
+    def test_ex_dividend_is_adjusted(self):
+        x = self.stock([100] * 10 + [90] * 11, ex=[("2026-01-11", .9)])
+        self.assertAlmostEqual(x.c[0], 90)
+        self.assertEqual(x.bad, set())
+
+    def test_chips_use_only_weeks_before_signal(self):
+        weeks = ["20260102", "20260109", "20260116", "20260123", "20260130"]
+        good = dict(zip(weeks, [(30, 50), (29, 50), (28, 50), (27, 51), (99, 0)]))
+        self.assertTrue(b.chip_ok(good.get, weeks, "2026-01-30"))    # 當天的資料還沒公布
+        self.assertFalse(b.chip_ok(good.get, weeks, "2026-02-02"))
+        self.assertIsNone(b.chip_ok(good.get, weeks, "2026-01-23"))
 
 
 class Web(unittest.TestCase):

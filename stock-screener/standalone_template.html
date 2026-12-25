@@ -164,7 +164,7 @@ function compute() {
   for (const code in S.q) {
     const [name, mkt, C, V] = S.q[code], end = mkt === "O" ? otcEnd : n;
     if (end < 21) continue;
-    const c = C.slice(end - 21, end), v = V.slice(end - 20, end);
+    const c = C.slice(end - 21, end), v = V.slice(end - 20, end).filter(x => x != null);
     if (c.some(x => x == null) || avg(v) < MIN_VALUE) continue;
     out.liquid++;
     const close = c[20], ma20 = avg(c.slice(1)), prev = Math.max(...c.slice(0, 20));
