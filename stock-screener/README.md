@@ -12,6 +12,11 @@ python screener.py --serve --capital 1000000
 拿掉 `--serve` 則只產生報告。結果在 `output/`:HTML 報告,以及可用 Excel 開啟的 CSV。
 首次執行約 10 至 20 分鐘,之後有快取會快很多。建議每週集保資料更新後的週末執行。
 
+## 單一 HTML 版(不用 Python)
+
+`python build_html.py` 會把快取資料內建成 `stock-screener.html`,雙擊即可使用。
+「更新股價」直接抓證交所上市收盤;籌碼需每週下載集保檔再匯入;上櫃停在產生檔案的日期(櫃買中心不允許網頁跨站讀取)。
+
 ## 候選條件(全部符合)
 
 | 條件 | 規則 |
