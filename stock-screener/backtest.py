@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """上市櫃股票回測。規則與 screener.py 相同,資料另存 backtest.sqlite。
 
-  python backtest.py prices            下載上櫃股價與除權息(櫃買中心,約 40 分鐘)
-  python backtest.py yahoo             下載上市股價(Yahoo,約 30 分鐘;需先跑過 screener.py)
+  python backtest.py yahoo --market T   下載 1 年股價(Yahoo,約 30 分鐘;需先跑過 screener.py)
   python backtest.py chips --market T --minutes 60
                                        隨機抽股票補集保歷史,可重複執行接續(O 為上櫃)
   python backtest.py report            計算結果
@@ -31,12 +30,12 @@ def open_db():
     db.executescript("""
       create table if not exists px(day text, code text, o real, h real, l real, c real, v real,
                                     primary key(day, code));
-      create table if not exists done(day text primary key, n int);
       create table if not exists ex(day text, code text, f real, primary key(day, code));
       create table if not exists idx(day text primary key, c real);
       create table if not exists weeks(day text primary key);
       create table if not exists chips(day text, code text, retail real, big real, primary key(day, code));
-      create table if not exists listed(code text primary key);     -- 上市,資料來自 Yahoo
+      create table if not exists listed(code text primary key);     -- 已下載的上市股票
+      create table if not exists otc(code text primary key);        -- 已下載的上櫃股票
       create table if not exists twii(day text primary key, c real);
       create table if not exists sample2(market text, ord int, code text, primary key(market, ord));
     """)
@@ -48,16 +47,9 @@ def roc(t):
     return f"{int(y) + 1911}-{int(m):02}-{int(d):02}"
 
 
-def prices(db, start, end, delay):
-    c = s.Client(delay)
-    q = urllib.parse.urlencode({"startDate": f"{start:%Y/%m/%d}", "endDate": f"{end:%Y/%m/%d}", "response": "json"})
-    col, rows = s.find_table(c.json(TPEX + "bulletin/exDailyQ?" + q)["tables"], "除權息日期", "代號", "除權息前收盤價", "除權息參考價")
-    for r in rows:
-        a, b = s.num(r[col["除權息前收盤價"]]), s.num(r[col["除權息參考價"]])
-        if a and b:
-            db.execute("insert or replace into ex values(?,?,?)", (roc(r[0]), r[col["代號"]].strip(), b / a))
+def otc_index(db, c, start, end):
     m = start.replace(day=1)
-    while m <= end:     # 櫃買指數,逐月
+    while m <= end:     # 逐月
         q = urllib.parse.urlencode({"date": f"{m:%Y/%m/%d}", "response": "json"})
         for t in c.json(TPEX + "indexInfo/inx?" + q).get("tables", []):
             f = [re.sub(r"<[^>]*>|\s", "", x) for x in t.get("fields") or []]
@@ -67,34 +59,18 @@ def prices(db, start, end, delay):
                                [(roc(str(r[0])), s.num(r[k])) for r in t["data"]])
         m = (m + timedelta(days=32)).replace(day=1)
     db.commit()
-    print("除權息", db.execute("select count(*) from ex").fetchone()[0],
-          "指數天數", db.execute("select count(*) from idx").fetchone()[0], flush=True)
-    day = end
-    while day >= start:
-        k = day.isoformat()
-        if day.weekday() < 5 and not db.execute("select 1 from done where day=?", (k,)).fetchone():
-            q = urllib.parse.urlencode({"date": f"{day:%Y/%m/%d}", "type": "EW", "response": "json"})
-            col, rows = s.find_table(c.json(TPEX + "afterTrading/otc?" + q).get("tables"),
-                                     "代號", "收盤", "開盤", "最高", "最低", "成交金額(元)")
-            out = []
-            for r in rows:
-                code = str(r[col["代號"]]).strip()
-                v = [s.num(r[col[x]]) for x in ("開盤", "最高", "最低", "收盤", "成交金額(元)")]
-                if s.is_common_stock(code) and all(v[:4]):
-                    out.append((k, code, *v))
-            db.executemany("insert or replace into px values(?,?,?,?,?,?,?)", out)
-            db.execute("insert into done values(?,?)", (k, len(out)))
-            db.commit()
-            print(k, len(out), flush=True)
-        day -= timedelta(days=1)
 
 
-def yahoo(db, start, end, delay):
+def yahoo(db, market, start, end, delay):
     c = s.Client(delay)
-    otc = {r[0] for r in db.execute("select distinct code from px where code not in (select code from listed)")}
     cache = sqlite3.connect(s.HERE / "cache.sqlite")
-    codes = [r[0] for r in cache.execute("select distinct code from quotes order by code") if r[0] not in otc]
-    have = {r[0] for r in db.execute("select code from listed")}
+    last = cache.execute("select max(day) from days where idx is not null").fetchone()[0]
+    otc = {q[0] for q in s.fetch_tpex(c, date.fromisoformat(last))}
+    codes = [r[0] for r in cache.execute("select distinct code from quotes order by code")
+             if (r[0] in otc) == (market == "O")]
+    have = {r[0] for r in db.execute("select code from listed union select code from otc")}
+    if market == "O" and not db.execute("select 1 from idx").fetchone():
+        otc_index(db, c, start, end)
     if not db.execute("select 1 from twii").fetchone():
         codes.insert(0, "^TWII")
     p1, p2 = (int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp()) for d in (start, end + timedelta(days=1)))
@@ -102,7 +78,7 @@ def yahoo(db, start, end, delay):
     for k, code in enumerate(codes):
         if code in have:
             continue
-        sym = "%5ETWII" if code == "^TWII" else code + ".TW"
+        sym = "%5ETWII" if code == "^TWII" else code + (".TW" if market == "T" else ".TWO")
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?period1={p1}&period2={p2}&interval=1d"
         try:
             res = json.loads(c.get(url))["chart"]["result"][0]
@@ -129,7 +105,7 @@ def yahoo(db, start, end, delay):
             db.executemany("insert or replace into twii values(?,?)", [(r[0], r[5]) for r in rows])
         else:
             db.executemany("insert or replace into px values(?,?,?,?,?,?,?)", rows)
-            db.execute("insert into listed values(?)", (code,))
+            db.execute(f"insert into {'listed' if market == 'T' else 'otc'} values(?)", (code,))
         db.commit()
         if k % 50 == 0:
             print(k, len(codes), code, len(rows), flush=True)
@@ -362,7 +338,7 @@ def report(db):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("step", choices=["prices", "yahoo", "chips", "report"])
+    p.add_argument("step", choices=["yahoo", "chips", "report"])
     p.add_argument("--market", choices=["T", "O"], default="T", help="T 上市,O 上櫃")
     p.add_argument("--minutes", type=float, default=60)
     p.add_argument("--delay", type=float, default=2)
@@ -370,10 +346,8 @@ def main():
     p.add_argument("--end", type=date.fromisoformat, default=date(2026, 12, 24))
     a = p.parse_args()
     db = open_db()
-    if a.step == "prices":
-        prices(db, a.start, a.end, a.delay)
-    elif a.step == "yahoo":
-        yahoo(db, a.start, a.end, a.delay)
+    if a.step == "yahoo":
+        yahoo(db, a.market, a.start, a.end, a.delay)
     elif a.step == "chips":
         chips(db, a.market, a.minutes, a.delay)
     else:
