@@ -29,6 +29,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 HIGH_DAYS = 20      # 收盤需高於前 N 日最高收盤
 MA_DAYS = 20        # 月線
+SEASON_DAYS = 60    # 季線:大盤在季線下只觀察、不買
 CHIP_WEEKS = 3      # 散戶連續減少週數
 RETAIL = range(1, 9)    # 集保分級 1-8:50 張以下
 BIG = range(12, 16)     # 集保分級 12-15:超過 400 張
@@ -199,15 +200,17 @@ def open_db(path):
       create table if not exists days(day text primary key, idx real);  -- idx 為 NULL 代表休市
       create table if not exists quotes(day text, code text, name text, close real, value real,
                                         primary key(day, code));
+      create table if not exists hist(day text primary key, c real);   -- 大盤歷史
+      create table if not exists hist_month(m text primary key);
       create table if not exists chips(day text, code text, retail real, big real,
                                        primary key(day, code));
     """)
     return db
 
 
-def fetch_spark(client, symbols, now):
-    """Yahoo 近一個月收盤價 -> {代碼: {日期: 收盤}}。盤中價不算收盤,14:00 前不收當天。"""
-    q = urllib.parse.urlencode({"symbols": ",".join(symbols), "range": "1mo", "interval": "1d"})
+def fetch_spark(client, symbols, now, span="1mo"):
+    """Yahoo 近期收盤價 -> {代碼: {日期: 收盤}}。盤中價不算收盤,14:00 前不收當天。"""
+    q = urllib.parse.urlencode({"symbols": ",".join(symbols), "range": span, "interval": "1d"})
     out = {}
     for sym, d in client.json(f"https://query1.finance.yahoo.com/v8/finance/spark?{q}").items():
         if not isinstance(d, dict):
@@ -246,6 +249,38 @@ def yahoo_fill(db, client, now, log):
     db.executemany("insert or replace into quotes values(?,?,?,?,?)", rows)
     db.executemany("insert or replace into days values(?,?)", index.items())
     db.commit()
+
+
+def update_index(db, client, now, log=print):
+    """補足季線需要的大盤歷史。官方按月提供,失敗時改用 Yahoo。"""
+    last = db.execute("select max(day) from days where idx is not null").fetchone()[0]
+    first = datetime.fromisoformat(last).date() - timedelta(days=100)
+    months, m = [], first.replace(day=1)
+    while m.isoformat() <= last:
+        months.append(m)
+        m = (m + timedelta(days=32)).replace(day=1)
+    done = {r[0] for r in db.execute("select m from hist_month")}
+    todo = [m for m in months if f"{m:%Y-%m}" not in done]
+    try:
+        for m in todo:
+            log(f"  大盤歷史 {m:%Y-%m}")
+            d = client.json(f"https://www.twse.com.tw/exchangeReport/FMTQIK?response=json&date={m:%Y%m%d}")
+            col = {f: i for i, f in enumerate(d.get("fields") or [])}
+            if d.get("stat") != "OK" or "發行量加權股價指數" not in col:
+                raise DataError(f"證交所大盤歷史回應異常:{d.get('stat')}")
+            rows = []
+            for r in d["data"]:
+                y, mo, dd = r[0].split("/")
+                rows.append((f"{int(y) + 1911}-{mo}-{dd}", num(r[col["發行量加權股價指數"]])))
+            db.executemany("insert or replace into hist values(?,?)", rows)
+            if f"{m:%Y-%m}" < last[:7]:      # 當月還沒結束,下次要重抓
+                db.execute("insert into hist_month values(?)", (f"{m:%Y-%m}",))
+            db.commit()
+    except DataError as e:
+        log(f"官方大盤歷史抓取失敗,改用 Yahoo:{e}")
+        got = fetch_spark(client, ["^TWII"], now, "6mo").get("^TWII", {})
+        db.executemany("insert or replace into hist values(?,?)", [x for x in got.items() if x[0] <= last])
+        db.commit()
 
 
 def update_prices(db, client, today, need, log=print):
@@ -299,11 +334,21 @@ def update_chips(db, client, codes, log=print):
 
 
 # ---------- 規則 ----------
+def index_history(db):
+    """大盤每日收盤(由舊到新)。"""
+    rows = dict(db.execute("select day, c from hist"))
+    rows.update(db.execute("select day, idx from days where idx is not null").fetchall())
+    return sorted(rows.items())
+
+
 def market_state(db):
-    rows = db.execute("select day, idx from days where idx is not null order by day desc limit ?",
-                      (MA_DAYS,)).fetchall()
-    ma = sum(r[1] for r in rows) / len(rows)
-    return {"day": rows[0][0], "index": rows[0][1], "ma": ma, "bull": rows[0][1] > ma}
+    """季線之上才進攻;季線之下只觀察。資料不足 60 天時視為防守。"""
+    rows = index_history(db)
+    close = [c for _, c in rows]
+    avg = lambda n: sum(close[-n:]) / n if len(close) >= n else None
+    ma, season = avg(MA_DAYS), avg(SEASON_DAYS)
+    return {"day": rows[-1][0], "index": close[-1], "ma": ma, "season": season,
+            "bull": close[-1] > ma, "attack": season is not None and close[-1] > season}
 
 
 def price_stats(db, last_day, min_value):
@@ -390,6 +435,9 @@ def screen(db, stats, weeks, market, capital, risk):
             # 以買進上限估算,確保買在區間內任何價位都不超過風險額度;大盤在月線下時,部位減半
             r["shares"], r["first"] = position(r["buy_high"], r["stop"], capital,
                                                risk if market["bull"] else risk / 2)
+            if not market["attack"]:
+                r["shares"] = r["first"] = 0
+                r["action"] = "防守,只觀察"
             (picks if s["breakout"] else watch).append(r)
     for x in (picks, watch):
         x.sort(key=lambda r: -r["big_chg"])
@@ -422,6 +470,14 @@ def cells(r, is_pick):
     return out
 
 
+def market_text(m):
+    if m["season"] is None:
+        return "大盤資料不足 60 天,無法判斷季線,先防守"
+    if not m["attack"]:
+        return "防守(大盤在季線下,空手等,不給買進股數)"
+    return "進攻(大盤在季線與月線上)" if m["bull"] else "進攻但減半(大盤在季線上、月線下)"
+
+
 def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n):
     outdir.mkdir(exist_ok=True)
     base = outdir / f"picks-{market['day']}"
@@ -429,8 +485,8 @@ def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n):
     with open(f"{base}.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["類別", *heads, "進場理由(自填)", "理由何時算消失(自填)"])
-        for label, rows in (("候選", picks), ("觀察", watch)):
-            w.writerows([label, *cells(r, label == "候選"), "", ""] for r in rows)
+        for label, rows in (("候選" if market["attack"] else "防守中不買", picks), ("觀察", watch)):
+            w.writerows([label, *cells(r, label != "觀察"), "", ""] for r in rows)
 
     def table(rows, is_pick):
         if not rows:
@@ -440,7 +496,8 @@ def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n):
         return ("<div class=s><table><tr>" + "".join(f"<th>{h}</th>" for h in heads)
                 + f"</tr>{body}</table></div>")
 
-    state = "月線之上,可積極" if market["bull"] else "月線之下,股數已減半,不用槓桿"
+    state = market_text(market)
+    title = "候選:籌碼與突破都符合" if market["attack"] else "防守中,只觀察不買:籌碼與突破都符合"
     note = (f"<p>有 {len(unknown)} 檔突破但集保資料不全,未判斷:{'、'.join(unknown)}</p>"
             if unknown else "")
     Path(f"{base}.html").write_text(f"""<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8">
@@ -450,9 +507,9 @@ def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n):
 th,td{{padding:6px 10px;border-bottom:1px solid #ccc;text-align:right}}
 th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
 <h1>挑股結果 {market['day']}</h1>
-<p>加權指數 {market['index']:,.2f},月線 {market['ma']:,.2f}:{state}。
+<p>加權指數 {market['index']:,.2f},月線 {market['ma']:,.2f},季線 {format(market['season'] or 0, ",.2f")}:<b>{state}</b>。
 流動性達標 {stats_n} 檔。籌碼期間 {weeks[0]} 至 {weeks[-1]}。</p>
-<h2>候選:籌碼與突破都符合({len(picks)})</h2>{table(picks, True)}{note}
+<h2>{title}({len(picks)})</h2>{table(picks, True)}{note}
 <h2>觀察:籌碼符合、尚未突破({len(watch)})</h2>
 <p>只涵蓋已有 {CHIP_WEEKS + 1} 週集保資料的股票;每週執行一次,累積 {CHIP_WEEKS + 1} 週後涵蓋全市場。</p>
 {table(watch, False)}
@@ -479,6 +536,7 @@ def run(a, log=print):
         except DataError as e:
             log(f"官方股價抓取失敗,改用 Yahoo:{e}")
             yahoo_fill(db, Client(min(a.delay, 1)), today, log)
+        update_index(db, client, today, log)
         market = market_state(db)
         stats = price_stats(db, market["day"], a.min_value)
         breakout = sorted(c for c, s in stats.items() if s["breakout"])
@@ -489,7 +547,7 @@ def run(a, log=print):
         base = write_reports(a.out, market, weeks, picks, watch, unknown, len(stats))
     finally:
         db.close()
-    log(f"{market['day']} 大盤{'在月線上' if market['bull'] else '在月線下,股數減半'}")
+    log(f"{market['day']} {market_text(market)}")
     for r in picks:
         log(f"  {r['code']} {r['name']} 收盤 {r['close']:.2f} {r['action']}|"
             f"上車 {r['buy_low']:.2f}~{r['buy_high']:.2f} 減碼 {r['trim']:.2f} 下車 {r['stop']:.2f} "

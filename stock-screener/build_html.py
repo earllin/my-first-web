@@ -24,6 +24,7 @@ def build(db, twse_codes, out, drop_days=0):
         for r in q.values():
             r[2], r[3] = r[2][:-drop_days], r[3][:-drop_days]
     data = {"days": [d for d, _ in days], "idx": [i for _, i in days], "otcDay": days[-1][0],
+            "hist": [x for x in s.index_history(db) if x[0] <= days[-1][0]][-70:],
             "q": q, "chips": chips}
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     page = (s.HERE / "standalone_template.html").read_text(encoding="utf-8")

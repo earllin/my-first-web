@@ -32,6 +32,7 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 <li>更新股價:抓證交所的上市收盤價與大盤。這是收盤資料,不是盤中報價。</li>
 <li>籌碼每週更新一次:按「下載集保籌碼檔」,再用「匯入集保籌碼檔」選剛下載的檔案。漏掉一週,連 3 週的判斷就不準。</li>
 <li>上櫃股票:櫃買中心不允許網頁直接讀取,所以停在內建資料的日期。</li>
+<li>大盤開關:加權指數在季線(60 日均線)下只觀察,不給買進股數;在季線上、月線下則股數減半。</li>
 <li>上車:股價在區間內才買,超過上限不追。獲利後收盤跌破 5 日線先減碼,跌破月線全部下車。</li>
 <li>寫不出進場理由就不買;理由消失,或 3 天沒脫離成本,也要下車。</li>
 </ul>
@@ -40,7 +41,7 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 <script>
 "use strict";
 const BASE = JSON.parse(document.getElementById("data").textContent);
-const KEY = "stock-screener-v1", KEEP = 45, MIN_VALUE = 5000; // 金額單位:萬元
+const KEY = "stock-screener-v2", KEEP = 45, MIN_VALUE = 5000; // 金額單位:萬元
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const num = s => { const v = parseFloat(String(s).replace(/,/g, "")); return isFinite(v) ? v : null; };
@@ -100,6 +101,7 @@ async function fetchDay(day) {
 function addDay(day, {index, quotes}) {
   const n = S.days.length;
   S.days.push(day); S.idx.push(index);
+  S.hist.push([day, index]); S.hist = S.hist.slice(-70);
   for (const code in quotes) {
     const [name, close, value] = quotes[code];
     const q = S.q[code] ||= [name, "T", Array(n).fill(null), Array(n).fill(null)];
@@ -157,9 +159,10 @@ const tick = p => p < 10 ? .01 : p < 50 ? .05 : p < 100 ? .1 : p < 500 ? .5 : p 
 const tickDown = p => +(Math.floor(p / tick(p) + 1e-6) * tick(p)).toFixed(2);
 const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
 function compute() {
-  const n = S.days.length, ma = avg(S.idx.slice(-20)), bull = S.idx.at(-1) > ma;
+  const n = S.days.length, ma = avg(S.idx.slice(-20)), bull = S.idx.at(-1) > ma,
+    season = S.hist.length >= 60 ? avg(S.hist.slice(-60).map(x => x[1])) : null, attack = season !== null && S.idx.at(-1) > season;
   const weeks = Object.keys(S.chips).sort().slice(-4), otcEnd = S.days.indexOf(S.otcDay) + 1;
-  const out = {day: S.days.at(-1), index: S.idx.at(-1), ma, bull, weeks, picks: [], watch: [], unknown: [], liquid: 0};
+  const out = {day: S.days.at(-1), index: S.idx.at(-1), ma, bull, season, attack, weeks, picks: [], watch: [], unknown: [], liquid: 0};
   const capital = S.capital ?? 1e6;
   for (const code in S.q) {
     const [name, mkt, C, V] = S.q[code], end = mkt === "O" ? otcEnd : n;
@@ -174,12 +177,12 @@ function compute() {
     if (!(w[1][0] < w[0][0] - 1e-9 && w[2][0] < w[1][0] - 1e-9 && w[3][0] < w[2][0] - 1e-9 && w[3][1] > w[0][1] + 1e-9)) continue;
     const low = +(prev + tick(prev)).toFixed(2), high = Math.max(low, tickDown(prev * 1.05));
     const stop = tickDown(ma20), risk = capital * (bull ? .01 : .005);
-    const shares = high > stop ? Math.floor(Math.min(risk / (high - stop), capital * .2 / high)) : 0;
+    const shares = attack && high > stop ? Math.floor(Math.min(risk / (high - stop), capital * .2 / high)) : 0;
     (breakout ? out.picks : out.watch).push({code, name, otc: mkt === "O", close, low, high,
       trim: tickDown(avg(c.slice(-5))), stop, loss: stop / high - 1, shares, first: Math.floor(shares / 3),
       retail: w[3][0], rchg: w[3][0] - w[0][0], big: w[3][1], bchg: w[3][1] - w[0][1], value: avg(v) / 1e4,
       jump: c.some((x, i) => i && Math.abs(x / c[i - 1] - 1) > .105),
-      action: close < low ? "尚未突破" : close <= high ? "區間內可買" : "已超過,等拉回"});
+      action: breakout && !attack ? "防守,只觀察" : close < low ? "尚未突破" : close <= high ? "區間內可買" : "已超過,等拉回"});
   }
   for (const k of ["picks", "watch"]) out[k].sort((a, b) => b.bchg - a.bchg);
   return out;
@@ -209,9 +212,9 @@ function render() {
   }
   if (!canSave) warn.push("這個瀏覽器不允許儲存,關閉網頁後更新過的資料會消失。");
   let h = warn.map(w => `<p class="warn">${esc(w)}</p>`).join("");
-  h += `<p>股價日期 <b>${r.day}</b>。加權指數 ${f2(r.index)},月線 ${f2(r.ma)}:${r.bull ? "月線之上,可積極" : "月線之下,股數已減半,不用槓桿"}。
+  h += `<p>股價日期 <b>${r.day}</b>。加權指數 ${f2(r.index)},月線 ${f2(r.ma)},季線 ${r.season ? f2(r.season) : "資料不足"}:<b>${!r.attack ? "防守(大盤在季線下,空手等,不給買進股數)" : r.bull ? "進攻(大盤在季線與月線上)" : "進攻但減半(大盤在季線上、月線下)"}</b>。
     籌碼期間 ${r.weeks[0] || "無"} 至 ${r.weeks.at(-1) || "無"}。流動性達標 ${r.liquid} 檔。</p>`;
-  h += `<h2>候選:籌碼與突破都符合(${now(r.picks).length})</h2>` + table(now(r.picks));
+  h += `<h2>${r.attack ? "候選" : "防守中,只觀察不買"}:籌碼與突破都符合(${now(r.picks).length})</h2>` + table(now(r.picks));
   if (r.unknown.length) h += `<p>已突破但籌碼資料不全,未判斷:${esc(r.unknown.join("、"))}</p>`;
   if (stale) h += `<h2>上櫃候選:股價停在 ${S.otcDay},請自行查最新價</h2>` + table(r.picks.filter(x => x.otc));
   h += `<h2>觀察:籌碼符合、尚未突破(${now(r.watch).length})</h2><p>只涵蓋已有 4 週籌碼資料的股票;每週匯入,4 週後涵蓋全市場。</p>` + table(now(r.watch));

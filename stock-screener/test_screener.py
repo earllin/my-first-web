@@ -13,7 +13,7 @@ import backtest as b
 import screener as s
 
 WEEKS = ["20261127", "20261204", "20261211", "20261218"]
-BULL = {"bull": True, "day": "2026-01-21", "index": 1, "ma": 1}
+BULL = {"bull": True, "attack": True, "season": 1, "day": "2026-01-21", "index": 1, "ma": 1}
 
 
 class Rules(unittest.TestCase):
@@ -43,6 +43,19 @@ class Rules(unittest.TestCase):
     def test_jump_flag(self):
         self.prices("1111", [100] * 10 + [50] * 11)
         self.assertTrue(s.price_stats(self.db, "2026-01-21", 0)["1111"]["jump"])
+
+    def test_season_switch(self):
+        for i in range(60):
+            self.db.execute("insert into hist values(?,?)", ((date(2025, 10, 1) + timedelta(days=i)).isoformat(), 200))
+        self.assertTrue(s.market_state(self.db)["index"] == 200)
+        self.prices("1111", [100] * 20 + [101])     # 大盤 100~120,低於季線
+        self.chips("1111", [30, 29, 28, 27], [50, 51, 51, 52])
+        m = s.market_state(self.db)
+        self.assertEqual((m["index"], m["bull"], m["attack"]), (120, True, False))
+        p = s.screen(self.db, s.price_stats(self.db, m["day"], 0), WEEKS, m, 1e6, .01)[0]
+        self.assertEqual((p[0]["shares"], p[0]["action"]), (0, "防守,只觀察"))
+        self.db.execute("delete from hist")
+        self.assertFalse(s.market_state(self.db)["attack"])     # 資料不足視為防守
 
     def test_crocodile(self):
         self.chips("1", [30, 29, 28, 27], [50, 51, 51, 52])
