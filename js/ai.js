@@ -23,6 +23,8 @@
     }
   }
 
+  AI.develop = develop; // 玩家「委任內政」也用同一套邏輯
+
   // 前線判定：無接壤敵城的後方城池，把兵力與武將送往前線
   function nearestEnemy(s, city) {
     return s.cities.filter(c => c.f !== city.f).sort((a, b) => C.dist(city, a) - C.dist(city, b))[0];
@@ -39,7 +41,7 @@
   function attackPlan(s, city) {
     if (s.units.some(u => u.f === city.f && u.home === city.id)) return;
     const os = C.idle(s, city).sort((a, b) => (b.lead + b.war) - (a.lead + a.war));
-    if (!os.length || city.troops < 6500) return;
+    if (!os.length || city.troops < 5500) return;
     const targets = s.cities.filter(c => c.f !== city.f)
       .map(c => ({ c, score: C.dist(city, c) * 900 + c.troops + c.wall + (c.f === 'n' ? 0 : 1200) }))
       .sort((a, b) => a.score - b.score);

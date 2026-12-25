@@ -2,6 +2,9 @@
 (function (root) {
   const D = typeof module !== 'undefined' ? require('./data.js') : root.GameData;
   const C = {};
+  C.onEvent = null; // 介面掛上後可收到行軍、交戰等演出事件
+  const emit = e => { if (C.onEvent) C.onEvent(e); return e; };
+  const snap = u => ({ id: u.id, f: u.f, type: u.type, q: u.q, r: u.r, troops: u.troops, lead: u.officers[0], stun: u.stun });
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   C.rand = function (s) { // mulberry32，亂數狀態存於存檔
@@ -25,13 +28,7 @@
   };
 
   C.buildMap = function () {
-    const g = Array.from({ length: D.H }, () => Array(D.W).fill('.'));
-    const put = (t, list) => list.forEach(([q, r]) => { g[r][q] = t; });
-    put('f', [[5,1],[5,2],[6,4],[7,4],[1,5],[2,5],[15,1],[16,1],[16,4],[17,4],[20,5],[9,9],[10,9],[11,10],[3,9],[4,10],[18,9],[17,10],[6,13],[15,13],[12,5],[8,6]]);
-    put('h', [[4,4],[5,4],[10,1],[11,1],[1,9],[2,10],[20,9],[19,9],[15,5],[13,9],[14,10],[7,8],[6,9],[16,11],[10,13],[11,13],[9,4]]);
-    put('m', [[10,0],[11,0],[0,6],[1,7],[21,6],[20,8],[6,6],[6,7],[15,8],[15,9],[10,3],[11,4],[10,11],[11,12],[3,4],[18,4]]);
-    put('w', [[7,0],[7,1],[6,3],[18,0],[12,7],[12,8],[12,9],[11,9],[9,13],[9,14],[12,13],[12,14],[0,0],[21,0],[0,14],[21,14]]);
-    put('r', [[6,5],[7,5],[12,6],[12,10],[12,11],[11,2],[12,2],[5,11],[16,3]]);
+    const g = D.MAP.map(row => row.split(''));
     D.CITIES.forEach(([, q, r]) => {
       g[r][q] = '.';
       C.neighbors(q, r).forEach(([x, y]) => { if (D.TERRAIN[g[y][x]].cost > 2) g[y][x] = '.'; });
@@ -41,12 +38,13 @@
 
   /* ---------- 開局 ---------- */
   C.newGame = function (player, seed) {
-    const s = { v: 1, seed: seed | 0 || 1, player, turn: 0, map: C.buildMap(), cities: [], officers: [], units: [], fires: [], log: [], over: null, nextId: 1 };
+    const s = { v: 1, mv: 2, seed: seed | 0 || 1, player, turn: 0, map: C.buildMap(), cities: [], officers: [], units: [], fires: [], log: [], over: null, nextId: 1 };
     D.CITIES.forEach(([name, q, r, f], i) => {
       const own = f !== 'n';
+      const capital = i < 4;
       s.cities.push({
         id: i, name, q, r, f, gold: own ? 2000 : 600, food: own ? 24000 : 12000,
-        troops: own ? 7000 : 3500 + ((i * 7) % 4) * 500, train: own ? 60 : 45, order: 80,
+        troops: own ? (capital ? 8000 : 5000) : 3500 + ((i * 7) % 4) * 500, train: own ? 60 : 45, order: 80,
         wall: own ? 2500 : 1800, wallMax: own ? 2500 : 1800,
         plots: own ? ['farm:1', 'market:1', null, null, 'barracks:1', null, null, null, null] : ['farm:1', 'market:1', null, null, null, null, null, null, null],
       });
@@ -54,7 +52,7 @@
     D.OFFICERS.forEach(([name, lead, war, int, pol, skill, at], i) => {
       let city, f = null, free = false;
       if (D.FACTIONS[at] && at !== 'n') { city = s.cities.find(c => c.f === at); f = at; }
-      else if (at) { city = s.cities.find(c => c.name === at); f = 'n'; }
+      else if (at) { city = s.cities.find(c => c.name === at); f = city.f; }
       else { city = s.cities[4 + Math.floor(C.rand(s) * 8)]; free = true; }
       s.officers.push({ id: i, name, lead, war, int, pol, skill, f: free ? null : f, city: city.id, unit: null, done: false, loyal: 90, found: false, captive: null });
     });
@@ -216,6 +214,7 @@
     const u = { id: s.nextId++, f: city.f, type, officers: oids.slice(), troops, food, train: city.train, spirit: 70, smith: C.bLevel(city, 'smith'), q, r, moved: false, acted: false, stun: 0, home: city.id, target: null };
     os.forEach(o => { o.unit = u.id; o.done = true; });
     s.units.push(u);
+    emit({ t: 'spawn', u: snap(u) });
     return { ok: true, msg: `${os[0].name}率${D.UNIT_TYPES[type].name} ${troops} 自${city.name}出陣。`, unit: u };
   };
   C.capacity = (s, oids) => oids.reduce((n, i, k) => n + (k ? 1500 : 3000 + s.officers[i].lead * 70), 0);
@@ -249,12 +248,16 @@
     const node = C.reach(s, u).get(`${q},${r}`);
     if (!node) return fail('超出移動範圍');
     if (C.unitAt(s, q, r) && C.unitAt(s, q, r) !== u) return fail('該格已有部隊');
+    const path = [];
+    for (let n = node; n; n = n.prev) path.unshift([n.q, n.r]);
+    if (path.length > 1) emit({ t: 'move', id: u.id, f: u.f, path });
     u.q = q; u.r = r; u.moved = true;
     const city = C.cityAt(s, q, r);
     if (city) return C.enter(s, u, city);
     return done('');
   };
   C.enter = function (s, u, city) {
+    emit({ t: 'leave', id: u.id });
     city.train = Math.round((city.train * city.troops + u.train * u.troops) / Math.max(1, city.troops + u.troops));
     city.troops += u.troops; city.food += u.food;
     u.officers.forEach(i => { const o = s.officers[i]; o.unit = null; o.city = city.id; o.done = true; });
@@ -275,7 +278,7 @@
   }
   function reduce(s, f, ids) { return (C.hasSkill(s, ids, '鐵壁') ? 0.85 : 1) * (f === 'xuan' ? 0.92 : 1); }
   function hit(s, atk, def, troops) {
-    return Math.round(Math.sqrt(Math.max(troops, 0)) * 11 * (atk / (def + 20)) * (0.9 + C.rand(s) * 0.2));
+    return Math.round(Math.sqrt(Math.max(troops, 0)) * 15 * (atk / (def + 20)) * (0.9 + C.rand(s) * 0.2));
   }
   C.targets = function (s, u, range) {
     range = range || D.UNIT_TYPES[u.type].range;
@@ -300,6 +303,7 @@
     });
   }
   C.destroyUnit = function (s, u, byF) {
+    emit({ t: 'destroy', id: u.id, f: u.f, q: u.q, r: u.r, lead: u.officers[0] });
     s.units.splice(s.units.indexOf(u), 1);
     C.log(s, `${C.leader(s, u).name}隊潰滅！`, u.f);
     retreatOfficers(s, u.officers, u.f, byF, u);
@@ -307,6 +311,7 @@
   };
   C.capture = function (s, city, u) {
     const old = city.f;
+    emit({ t: 'capture', city: city.id, f: u.f, old });
     const losers = C.officersIn(s, city.id, old).map(o => o.id);
     city.f = u.f; city.troops = 0; city.wall = Math.round(city.wallMax * 0.4); city.order = 40; city.train = 40;
     C.log(s, `${D.FACTIONS[u.f].name}攻陷${city.name}！`, u.f);
@@ -324,7 +329,7 @@
   C.checkEnd = function (s) {
     if (s.over) return;
     if (!C.alive(s, s.player)) s.over = 'lose';
-    else if (s.cities.every(c => c.f === s.player)) s.over = 'win';
+    else if (s.cities.filter(c => c.f === s.player).length >= D.WIN_CITIES && !s.won) { s.over = 'win'; s.won = true; }
   };
 
   // kind: 'attack' | 'tactic'
@@ -342,6 +347,8 @@
     const me = power(s, u), name = C.leader(s, u).name;
     const head = tactic ? `${name}隊使出【${T.tactic.name}】` : `${name}隊攻擊`;
     const events = [];
+    const ev = emit({ t: 'attack', id: u.id, f: u.f, type: u.type, q, r, target: enemy && enemy.f !== u.f ? enemy.id : null, foe: enemy && enemy.f !== u.f ? enemy.f : city.f, city: enemy && enemy.f !== u.f ? null : city.id, tactic: tactic ? T.tactic.name : null, lead: u.officers[0], hits: events, left: {} });
+    const note = () => { [u, enemy].forEach(x => { if (x) ev.left[x.id] = Math.max(0, x.troops); }); if (city) ev.wall = city.wall; };
 
     if (city && city.f !== u.f) {
       const ids = C.officersIn(s, city.id, city.f).map(o => o.id);
@@ -354,9 +361,10 @@
       city.troops = Math.max(0, city.troops - armyDmg);
       events.push({ q, r, n: armyDmg });
       C.log(s, `${head}${city.name}：守軍 -${armyDmg}、城防 -${wallDmg}。`, u.f);
+      note();
       if (city.troops <= 0 || (city.wall <= 0 && city.troops < 1000)) { C.capture(s, city, u); return { ok: true, msg: `${city.name}陷落！`, events, captured: true }; }
       if (C.dist(u, city) === 1) {
-        const back = Math.round(hit(s, cdef * 0.9, me.def, city.troops) * reduce(s, u.f, u.officers));
+        const back = Math.round(hit(s, cdef * 0.55, me.def, city.troops) * reduce(s, u.f, u.officers));
         u.troops -= back; events.push({ q: u.q, r: u.r, n: back });
       }
     } else {
@@ -384,7 +392,7 @@
       if (tactic && u.type === 'horse') enemy.spirit = Math.max(0, enemy.spirit - 30);
       if (tactic && u.type === 'spear' && enemy.troops > 0 && C.rand(s) < 0.6) {
         const away = C.neighbors(enemy.q, enemy.r).find(([x, y]) => C.dist(u, { q: x, r: y }) > C.dist(u, enemy) && D.TERRAIN[s.map[y][x]].cost < 9 && !C.unitAt(s, x, y) && !C.cityAt(s, x, y));
-        if (away) { enemy.q = away[0]; enemy.r = away[1]; C.log(s, `${C.leader(s, enemy).name}隊被逼退！`, u.f); }
+        if (away) { enemy.q = away[0]; enemy.r = away[1]; emit({ t: 'push', id: enemy.id, path: [[q, r], away] }); C.log(s, `${C.leader(s, enemy).name}隊被逼退！`, u.f); }
       }
       if (enemy.troops <= 0) C.destroyUnit(s, enemy, u.f);
       else if (C.dist(u, enemy) <= D.UNIT_TYPES[enemy.type].range && !enemy.stun) {
@@ -393,9 +401,36 @@
         u.troops -= back; events.push({ q: u.q, r: u.r, n: back });
       }
     }
+    note();
     u.spirit = Math.min(100, u.spirit + 5);
     if (u.troops <= 0 && s.units.includes(u)) C.destroyUnit(s, u, (enemy || city).f);
     return { ok: true, msg: head, events };
+  };
+
+  C.forecast = function (s, u, q, r, kind) {
+    const hook = C.onEvent; C.onEvent = null;
+    try {
+      for (let k = 0; k < 6; k++) {
+        const t = JSON.parse(JSON.stringify(s)); t.seed = 977 * (k + 3);
+        const res = C.attack(t, t.units.find(x => x.id === u.id), q, r, kind);
+        if (!res.ok || res.events.some(e => e.duel)) continue;
+        const sum = (a, b) => res.events.filter(e => e.n && e.q === a && e.r === b).reduce((n, e) => n + e.n, 0);
+        return { deal: sum(q, r), take: sum(u.q, u.r), captured: !!res.captured };
+      }
+      return null;
+    } finally { C.onEvent = hook; }
+  };
+
+  // 舊存檔換上新地圖：站在不可通行地形的部隊改為回城
+  C.upgrade = function (s) {
+    if (s.mv === 2) return s;
+    s.map = C.buildMap(); s.mv = 2;
+    s.units.slice().forEach(u => {
+      if (D.TERRAIN[s.map[u.r][u.q]].cost < 9) return;
+      const home = s.cities.filter(c => c.f === u.f).sort((a, b) => C.dist(a, u) - C.dist(b, u))[0];
+      if (home) C.enter(s, u, home); else C.destroyUnit(s, u, 'n');
+    });
+    return s;
   };
 
   C.SCHEMES = {
@@ -423,16 +458,20 @@
       u.spirit -= S.cost;
       s.units.filter(a => a.f === u.f && C.dist(a, u) <= 1).forEach(a => { a.spirit = Math.min(100, a.spirit + 25); });
       u.acted = true; C.log(s, `${name}隊鼓舞士氣。`, u.f);
+      emit({ t: 'scheme', id: u.id, f: u.f, foe: u.f, kind, name: S.name, lead: u.officers[0], q: u.q, r: u.r, ok: true, hits: [{ q: u.q, r: u.r, duel: '士氣大振' }], left: {} });
       return done('士氣大振！');
     }
     const enemy = C.unitAt(s, q, r);
     if (!enemy || enemy.f === u.f || C.dist(u, enemy) > S.range) return fail('沒有可施計的目標');
     const p = C.schemeChance(s, u, enemy, kind);
     u.spirit -= S.cost; u.acted = true; u.moved = true;
+    const ev = emit({ t: 'scheme', id: u.id, f: u.f, foe: enemy.f, kind, name: S.name, lead: u.officers[0], q, r, ok: false, hits: [{ q, r, duel: '識破！' }], left: {} });
     if (C.rand(s) >= p) { C.log(s, `${name}的${S.name}被識破。`, u.f); return { ok: true, msg: `${S.name}失敗`, events: [{ q, r, duel: '識破！' }] }; }
-    if (kind === 'confuse') { enemy.stun = 1; C.log(s, `${name}擾亂${C.leader(s, enemy).name}隊！`, u.f); return { ok: true, msg: '擾亂成功', events: [{ q, r, duel: '混亂！' }] }; }
+    ev.ok = true;
+    if (kind === 'confuse') { ev.hits = [{ q, r, duel: '混亂！' }]; enemy.stun = 1; C.log(s, `${name}擾亂${C.leader(s, enemy).name}隊！`, u.f); return { ok: true, msg: '擾亂成功', events: [{ q, r, duel: '混亂！' }] }; }
     const mult = C.hasSkill(s, u.officers, '火神') ? 1.6 : 1;
     const n = burn(s, enemy, mult * 1.4);
+    ev.hits = [{ q, r, n }]; ev.left[enemy.id] = enemy.troops;
     s.fires.push({ q, r, turns: 2, mult, f: u.f });
     C.log(s, `${name}施展火計，${C.leader(s, enemy).name}隊 -${n}！`, u.f);
     if (enemy.troops <= 0) C.destroyUnit(s, enemy, u.f);
@@ -443,7 +482,7 @@
   C.endMonth = function (s) {
     s.fires.forEach(f => {
       const u = C.unitAt(s, f.q, f.r);
-      if (u && u.f !== f.f) { const n = burn(s, u, f.mult); C.log(s, `${C.leader(s, u).name}隊受火勢所困 -${n}。`, f.f); if (u.troops <= 0) C.destroyUnit(s, u, f.f); }
+      if (u && u.f !== f.f) { const n = burn(s, u, f.mult); emit({ t: 'burn', id: u.id, f: f.f, foe: u.f, q: u.q, r: u.r, hits: [{ q: u.q, r: u.r, n }], left: { [u.id]: Math.max(0, u.troops) } }); C.log(s, `${C.leader(s, u).name}隊受火勢所困 -${n}。`, f.f); if (u.troops <= 0) C.destroyUnit(s, u, f.f); }
       f.turns--;
     });
     s.fires = s.fires.filter(f => f.turns > 0);
