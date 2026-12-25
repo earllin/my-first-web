@@ -150,6 +150,22 @@
     baseHint = deploying ? '點選城外藍色格部署，點其他地方取消' : fk.length === 1 ? forecast[fk[0]] : fk.length ? '點選紅色目標' + (mode === 'attack' ? '攻擊' : '') : '';
     if (!hintT) $('hint').textContent = busy ? '' : baseHint;
   }
+  /* ---------- 小地圖 ---------- */
+  const mini = $('mini'), mc = mini.getContext('2d'); let miniBase = null, miniOf = '';
+  function drawMini() {
+    if (!S) return;
+    const v = V.view(), k = Math.min(mini.width / (v.W + 1), mini.height / (v.DEP + 1)), X = x => x * k + 3, Z = z => z * k + 3;
+    const key = [v.x.toFixed(1), v.z.toFixed(1), v.dist.toFixed(0), S.turn, S.cities.map(c => c.f).join(), S.units.map(u => u.f + u.q + u.r).join()].join('|'); if (key === miniOf) return; miniOf = key;
+    if (!miniBase) { miniBase = document.createElement('canvas'); miniBase.width = mini.width; miniBase.height = mini.height; const g = miniBase.getContext('2d'); g.beginPath(); window.GeoData.coast.forEach(p => p.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](X(x), Z(z)))); g.fillStyle = '#7f9a5b'; g.fill(); S.map.forEach((row, r) => [...row].forEach((t, q) => { if (t !== 'm') return; const [x, z] = V.spot(q, r); g.fillStyle = '#4b6b45'; g.beginPath(); g.arc(X(x), Z(z), k * 0.95, 0, 7); g.fill(); })); }
+    mc.clearRect(0, 0, mini.width, mini.height); mc.drawImage(miniBase, 0, 0);
+    S.cities.forEach(c => { const [x, z] = V.spot(c.q, c.r); mc.fillStyle = '#17110d'; mc.fillRect(X(x) - 9, Z(z) - 9, 18, 18); mc.fillStyle = color(c.f); mc.fillRect(X(x) - 7, Z(z) - 7, 14, 14); });
+    S.units.forEach(u => { const [x, z] = V.spot(u.q, u.r); mc.fillStyle = color(u.f); mc.strokeStyle = '#fff'; mc.lineWidth = 1.5; mc.beginPath(); mc.arc(X(x), Z(z), 5, 0, 7); mc.fill(); mc.stroke(); });
+    const h = v.dist * 0.72, w = Math.min(h * innerWidth / innerHeight, 40); mc.strokeStyle = '#ffe08a'; mc.lineWidth = 2.5; mc.strokeRect(X(v.x - w / 2), Z(v.z - h / 2), w * k, h * k);
+  }
+  const miniGo = e => { const b = mini.getBoundingClientRect(), v = V.view(), k = Math.min(mini.width / (v.W + 1), mini.height / (v.DEP + 1)), f = mini.width / b.width; V.goto(((e.clientX - b.left) * f - 3) / k, ((e.clientY - b.top) * f - 3) / k); };
+  mini.addEventListener('pointerdown', e => { mini.setPointerCapture(e.pointerId); miniGo(e); });
+  mini.addEventListener('pointermove', e => { if (e.buttons) miniGo(e); });
+
   let baseHint = '', hintT = 0, playing = false;
   function toast(msg) { if (!msg) return; $('hint').textContent = msg; clearTimeout(hintT); hintT = setTimeout(() => { hintT = 0; $('hint').textContent = busy ? '' : baseHint; }, 2300); }
 
@@ -282,11 +298,11 @@
   let started = false;
   function newDialog() {
     const lead = f => C.newGame(f, 1).officers.find(o => o.name === D.FACTIONS[f].ruler);
-    modal(`<h1>蒼嵐戰紀</h1><p>帝統斷絕，四方諸侯並起。選擇你的旗幟，取得 ${D.WIN_CITIES} 座城池，成就霸業。</p><div class="pick">${Object.entries(D.FACTIONS).filter(([k]) => k !== 'n').map(([k, F]) => `<button data-f="${k}" style="--c:${F.color}">${portrait(lead(k))}<div><b>${F.name}　${F.ruler}</b>${F.motto}<em>${F.perk}</em></div></button>`).join('')}</div>${started ? '<button>返回目前戰局</button>' : ''}`,
+    modal(`<h1>蒼嵐戰紀</h1><p>烽火燃遍寶島，四方豪傑並起。選擇你的旗幟，取得 ${D.WIN_CITIES} 座城池，成就霸業。</p><div class="pick">${Object.entries(D.FACTIONS).filter(([k]) => k !== 'n').map(([k, F]) => `<button data-f="${k}" style="--c:${F.color}">${portrait(lead(k))}<div><b>${F.name}　${F.ruler}</b>${F.motto}<em>${F.perk}</em></div></button>`).join('')}</div>${started ? '<button>返回目前戰局</button>' : ''}`,
       d => { if (d.f) { started = true; start(C.newGame(d.f, (Date.now() % 2147483647) || 1)); save(); toast('點選我方城池下達指令'); } });
   }
   function helpDialog() {
-    modal(`<h2>怎麼玩</h2><h3>一個月的流程</h3><p>每名武將每月行動一次：徵兵、建設、登用或領軍出陣。不想管內政時按「全部委任」。都安排好後按「結束本月」，諸侯依序行動。</p><h3>打仗</h3><p>在城池的「出征」編組部隊，點藍色格行軍，點紅色目標攻擊。下方指令列可切換戰法與計略，消耗氣力。槍剋騎、騎剋弓、弓剋槍；森林與丘陵利於防守，渡河時最脆弱。守軍歸零，或城防歸零且守軍不足 1,000 時城池陷落。</p><h3>操作</h3><p>拖曳移動視角，滾輪或雙指縮放，右鍵拖曳或雙指旋轉。進度會自動存在這個瀏覽器。</p><button class="primary">了解</button>`);
+    modal(`<h2>怎麼玩</h2><h3>一個月的流程</h3><p>每名武將每月行動一次：徵兵、建設、登用或領軍出陣。不想管內政時按「全部委任」。都安排好後按「結束本月」，諸侯依序行動。</p><h3>打仗</h3><p>在城池的「出征」編組部隊，點藍色格行軍，點紅色目標攻擊。下方指令列可切換戰法與計略，消耗氣力。槍剋騎、騎剋弓、弓剋槍；森林與丘陵利於防守，渡河時最脆弱。守軍歸零，或城防歸零且守軍不足 1,000 時城池陷落。</p><h3>操作</h3><p>拖曳移動視角，點左上小地圖可快速跳轉，滾輪或雙指縮放，右鍵拖曳或雙指旋轉。進度會自動存在這個瀏覽器。</p><button class="primary">了解</button>`);
   }
   function officersDialog() {
     const list = S.officers.filter(o => o.f === S.player).sort((a, b) => b.lead + b.war + b.int + b.pol - a.lead - a.war - a.int - a.pol);
@@ -304,7 +320,7 @@
   }
   function boot(data) {
     setTimeout(() => {
-      try { V.init(cv, $('labels'), C.buildMap()); } catch (e) { $('loading').textContent = '此裝置無法啟用 3D 繪圖（WebGL），請改用其他瀏覽器。'; console.error(e); return; }
+      try { V.init(cv, $('labels'), C.buildMap(), drawMini); } catch (e) { $('loading').textContent = '此裝置無法啟用 3D 繪圖（WebGL），請改用其他瀏覽器。'; console.error(e); return; }
       $('loading').remove();
       const saved = (data && data.state) || load();
       if (saved) { started = true; start(saved); } else { start(C.newGame('chi', 1)); newDialog(); }

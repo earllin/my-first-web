@@ -19,11 +19,16 @@ button small { color: var(--dim); }
 .lb i { font-style: normal; font-variant-numeric: tabular-nums; font-size: 12px; }
 .lb.city u { display: block; height: 3px; background: #4b3f33; margin-top: 2px; }
 .lb.city s { display: block; height: 100%; background: #d9c48f; }
-.lb.unit { display: flex; align-items: center; background: rgba(24,18,14,.86); font-size: 12px; line-height: 18px; padding-right: 6px; gap: 5px; }
+.lb.unit { z-index: 2; display: flex; align-items: center; background: rgba(24,18,14,.86); font-size: 12px; line-height: 18px; padding-right: 6px; gap: 5px; }
 .lb.unit em { font: 700 13px/18px var(--serif); background: var(--c); padding: 0 4px; }
 .lb.unit q { quotes: none; color: #ffb648; font-weight: 700; }
 .lb.unit.spent { opacity: .62; }
-.lb.float { font: 900 25px/1 var(--serif); color: #ffe9d8; text-shadow: 0 0 3px #6b0f05, 0 2px 0 #7a1408, 0 0 9px #7a1408; }
+.lb.geo { font: 600 13px/1 var(--serif); color: #fffbe8; text-shadow: 0 0 3px #14301a, 0 1px 4px #14301a; letter-spacing: 2px; opacity: .92; }
+.lb.geo.peak::before { content: "▲ "; font-size: 9px; }
+.lb.geo.sea { font-size: 24px; letter-spacing: 14px; color: #dcf0f2; text-shadow: 0 0 8px #0d3e4c; opacity: .75; }
+.far .lb.geo:not(.sea) { display: none; }
+#mini { position: fixed; left: 12px; top: 58px; width: 100px; height: 190px; background: rgba(18,42,50,.82); border: 1px solid var(--line); cursor: pointer; touch-action: none; }
+.lb.float { z-index: 3; font: 900 25px/1 var(--serif); color: #ffe9d8; text-shadow: 0 0 3px #6b0f05, 0 2px 0 #7a1408, 0 0 9px #7a1408; }
 .lb.float.back { font-size: 18px; color: #ffd2a8; }
 .lb.float.word { color: #ffe08a; font-size: 27px; }
 
@@ -124,7 +129,8 @@ th, td { padding: 5px 6px 5px 0; border-bottom: 1px solid #3c3126; text-align: l
   .open #actions, #actions { left: 50%; bottom: 74px; }
   .open #actions { bottom: calc(50dvh + 6px); }
   #actions button { white-space: nowrap; min-width: 0; font-size: 15px; padding: 5px 8px; }
-  #hint { top: 78px; font-size: 13px; width: max-content; }
+  #mini { left: 8px; top: 74px; width: 60px; height: 114px; }
+  #hint { left: calc(50% + 32px); max-width: calc(100vw - 88px); top: 78px; font-size: 13px; width: max-content; }
   #log { max-width: 76vw; bottom: 72px; font-size: 12px; }
   #turn { left: 8px; right: 8px; bottom: 10px; }
   #turn button { flex: 1; padding: 9px 4px; }

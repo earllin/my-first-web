@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>蒼嵐戰紀</title>
-<meta name="claude:search" content="蒼嵐戰紀是一款原創的回合制戰國策略網頁遊戲。玩家選擇勢力，經營城下町、招募武將，在 3D 六角格戰場上行軍、攻城、施展戰法與計略，取得九座城池即成就霸業。類型接近歷史模擬戰略遊戲。">
+<meta name="claude:search" content="蒼嵐戰紀是一款原創的回合制戰國策略網頁遊戲。玩家選擇勢力，經營城下町、招募武將，在台灣地形的 3D 六角格戰場上行軍、攻城、施展戰法與計略，取得九座城池即成就霸業。類型接近歷史模擬戰略遊戲。">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -23,6 +23,7 @@
   </nav>
 </header>
 <aside id="panel" hidden></aside>
+<canvas id="mini" width="200" height="380" aria-label="台灣小地圖"></canvas>
 <div id="log"></div>
 <div id="hint" role="status"></div>
 <div id="actions" hidden></div>
@@ -38,6 +39,7 @@
 <div id="loading">展開輿圖中…</div>
 <script src="vendor/three.min.js"></script>
 <script src="js/data.js"></script>
+<script src="js/geo.js"></script>
 <script src="js/core.js"></script>
 <script src="js/ai.js"></script>
 <script src="js/portrait.js"></script>

@@ -31,14 +31,14 @@
     const g = D.MAP.map(row => row.split(''));
     D.CITIES.forEach(([, q, r]) => {
       g[r][q] = '.';
-      C.neighbors(q, r).forEach(([x, y]) => { if (D.TERRAIN[g[y][x]].cost > 2) g[y][x] = '.'; });
+      C.neighbors(q, r).forEach(([x, y]) => { if (g[y][x] !== 's' && D.TERRAIN[g[y][x]].cost > 2) g[y][x] = '.'; });
     });
     return g.map(row => row.join(''));
   };
 
   /* ---------- 開局 ---------- */
   C.newGame = function (player, seed) {
-    const s = { v: 1, mv: 2, seed: seed | 0 || 1, player, turn: 0, map: C.buildMap(), cities: [], officers: [], units: [], fires: [], log: [], over: null, nextId: 1 };
+    const s = { v: 1, mv: 3, seed: seed | 0 || 1, player, turn: 0, map: C.buildMap(), cities: [], officers: [], units: [], fires: [], log: [], over: null, nextId: 1 };
     D.CITIES.forEach(([name, q, r, f], i) => {
       const own = f !== 'n';
       const capital = i < 4;
@@ -421,12 +421,12 @@
     } finally { C.onEvent = hook; }
   };
 
-  // 舊存檔換上新地圖：站在不可通行地形的部隊改為回城
+  // 舊存檔換上新地圖：城池依序對應到新地點，野外部隊全數回城
   C.upgrade = function (s) {
-    if (s.mv === 2) return s;
-    s.map = C.buildMap(); s.mv = 2;
+    if (s.mv === 3) return s;
+    s.map = C.buildMap(); s.mv = 3; s.fires = [];
+    s.cities.forEach((c, i) => { [c.name, c.q, c.r] = D.CITIES[i]; });
     s.units.slice().forEach(u => {
-      if (D.TERRAIN[s.map[u.r][u.q]].cost < 9) return;
       const home = s.cities.filter(c => c.f === u.f).sort((a, b) => C.dist(a, u) - C.dist(b, u))[0];
       if (home) C.enter(s, u, home); else C.destroyUnit(s, u, 'n');
     });

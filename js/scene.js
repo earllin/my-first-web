@@ -6,10 +6,10 @@
   const PAD = 12, WATER = -0.12;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-  const V = {};
-  let renderer, scene, cam, canvas, labels, map, groundMat, treeMats = [], waterMat, onFrame;
+  const V = {}, G = window.GeoData;
+  let sun, renderer, scene, cam, canvas, labels, map, groundMat, treeMats = [], waterMat, onFrame;
   const look = { x: W / 2, z: DEP / 2, dist: 24, yaw: 0, goal: null, shake: 0 };
-  const cities = {}, units = {}, fires = {}, tweens = [], floats = [];
+  const marks = [], cities = {}, units = {}, fires = {}, tweens = [], floats = [];
   let hiGroup, borderMesh, gridLines, ring, speed = 1;
 
   /* ---------- 雜訊與高度 ---------- */
@@ -23,8 +23,24 @@
   const STEP = 0.24, GX = Math.ceil((W + PAD * 2) / STEP), GZ = Math.ceil((DEP + PAD * 2) / STEP);
   let grid, rivers;
   const segDist = (x, z, s) => { const dx = s[2] - s[0], dz = s[3] - s[1], t = clamp(((x - s[0]) * dx + (z - s[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1); return Math.hypot(x - s[0] - dx * t, z - s[1] - dz * t); };
+  // 有號離岸距離：陸地為正，海面為負
+  const inside = (x, z, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < (p[j][0] - p[i][0]) * (z - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
+  let boxes;
+  function shore(x, z) {
+    boxes = boxes || G.coast.map(p => [Math.min(...p.map(a => a[0])), Math.max(...p.map(a => a[0])), Math.min(...p.map(a => a[1])), Math.max(...p.map(a => a[1]))]);
+    let d = 4, land = false;
+    G.coast.forEach((p, n) => {
+      const b = boxes[n]; if (x < b[0] - 4 || x > b[1] + 4 || z < b[2] - 4 || z > b[3] + 4) return;
+      for (let i = 1; i < p.length; i++) { const a = p[i - 1], c = p[i]; if (Math.abs(a[0] - x) > d + 3 || Math.abs(a[1] - z) > d + 3) continue; d = Math.min(d, segDist(x, z, [a[0], a[1], c[0], c[1]])); }
+      if (!land && inside(x, z, p)) land = true;
+    });
+    return land ? d : -d;
+  }
+  const fordCells = [];
   function rawHeight(x, z) {
-    let h = fbm(x * 0.35, z * 0.35) * 0.35, m = 0, hill = 0, city = 0;
+    const coast = shore(x, z);
+    if (coast < -1) return -0.3 - Math.min(0.65, (-coast - 1) * 0.3);
+    let h = fbm(x * 0.35, z * 0.35) * 0.3, m = 0, hill = 0, city = 0;
     const r0 = Math.round((z - 1) / 1.5);
     for (let r = r0 - 2; r <= r0 + 2; r++) {
       if (r < 0 || r >= D.H) continue;
@@ -36,17 +52,16 @@
         if (t === 'm') m = Math.max(m, w * (1.7 + hash(q, r) * 1.1)); else hill = Math.max(hill, w * 0.6);
       }
     }
-    for (const c of D.CITIES) city = Math.max(city, smooth(1.7, 1.0, Math.hypot(x - hx(c[1], c[2]), z - hz(c[2]))));
+    for (const c of D.CITIES) city = Math.max(city, smooth(1.45, 1.0, Math.hypot(x - hx(c[1], c[2]), z - hz(c[2]))));
     h += m * (0.45 + 0.8 * ridge(x * 0.9, z * 0.9)) + hill;
-    // 邊境群山；南側壓低以免遮住視線
-    const e = Math.max(-x, x - W, -z, (z - DEP) * 0.35, 0);
-    h += smooth(0.3, 7, e) * (1.2 + 3.6 * ridge(x * 0.33, z * 0.33));
-    h = h * (1 - city) + 0.16 * city;
+    for (const p of G.peaks) h += smooth(1.7, 0, Math.hypot(x - p.x, z - p.z)) * p.h * 0.8;
+    h = (h + 0.04) * smooth(-0.15, 0.9, coast) - 0.3 * smooth(0.3, -1, coast);
+    const fl = city * smooth(-1, -0.4, coast); h = h * (1 - fl) + 0.16 * fl;
     let d = 9, ford = 0;
     for (const s of rivers) { const k = segDist(x, z, s); if (k < d) { d = k; } }
     if (d < 1.5) {
-      for (let r = 0; r < D.H; r++) for (let q = 9; q < 14; q++) if (map[r][q] === 'r') ford = Math.max(ford, smooth(1.0, 0.4, Math.hypot(x - hx(q, r), z - hz(r))));
-      const k = smooth(1.15, 0.45, d + noise(x * 2, z * 2) * 0.25);
+      for (const f of fordCells) ford = Math.max(ford, smooth(1.0, 0.4, Math.hypot(x - f[0], z - f[1])));
+      const k = smooth(0.95, 0.35, d + noise(x * 2, z * 2) * 0.25);
       h = h * (1 - k) + (-0.62 + ford * 0.42) * k;
     }
     return h;
@@ -58,27 +73,34 @@
 
   /* ---------- 地表 ---------- */
   function paintGround() {
-    const TW = 1400, TH = Math.round(TW * (DEP + PAD * 2) / (W + PAD * 2)), sx = (W + PAD * 2) / TW;
+    const TW = 1300, TH = Math.round(TW * (DEP + PAD * 2) / (W + PAD * 2)), sx = (W + PAD * 2) / TW;
     const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
     const g = cv.getContext('2d'), img = g.createImageData(TW, TH), px = img.data;
     const near = (x, z, t) => { let b = 0; const r0 = Math.round((z - 1) / 1.5); for (let r = r0 - 1; r <= r0 + 1; r++) { const q0 = Math.round((x - SQ / 2) / SQ - 0.5 * (r & 1)); for (let q = q0 - 1; q <= q0 + 1; q++) if (map[r] && map[r][q] === t) b = Math.max(b, smooth(1.35, 0.5, Math.hypot(x - hx(q, r), z - hz(r)))); } return b; };
     const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
     for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) {
-      const x = i * sx - PAD, z = j * sx - PAD, h = H(x, z), slope = Math.hypot(H(x + 0.2, z) - H(x - 0.2, z), H(x, z + 0.2) - H(x, z - 0.2)) / 0.4;
+      const x = i * sx - PAD, z = j * sx - PAD, h = H(x, z);
+      if (h < -0.55) { const p = (j * TW + i) * 4, k = 1 + (h + 0.55) * 0.9; px[p] = 58 * k; px[p + 1] = 104 * k; px[p + 2] = 112 * k; px[p + 3] = 255; continue; }
+      const slope = Math.hypot(H(x + 0.2, z) - H(x - 0.2, z), H(x, z + 0.2) - H(x, z - 0.2)) / 0.4;
       const n = fbm(x * 0.6, z * 0.6), fine = noise(x * 9, z * 9);
       let c = mix([116, 134, 66], [168, 164, 92], smooth(0.3, 0.7, n));
       c = mix(c, [62, 92, 48], near(x, z, 'f') * 0.8);
       c = mix(c, [150, 126, 78], near(x, z, 'h') * 0.55);
-      c = mix(c, [112, 102, 88], smooth(0.55, 1.25, slope));
-      c = mix(c, [130, 122, 110], smooth(1.3, 2.1, h) * 0.7);
-      c = mix(c, [240, 242, 245], smooth(2.1, 2.8, h + fine * 0.35));
+      c = mix(c, [58, 92, 52], near(x, z, 'm') * 0.85);
+      c = mix(c, [118, 110, 92], smooth(1.3, 2.4, slope) * 0.75);
+      c = mix(c, [134, 128, 112], smooth(2.1, 2.9, h) * 0.75);
+      c = mix(c, [240, 242, 245], smooth(2.9, 3.5, h + fine * 0.35));
       c = mix(c, [186, 168, 118], smooth(0.08, -0.12, h));
-      c = mix(c, [70, 92, 84], smooth(-0.2, -0.5, h));
+      c = mix(c, [96, 140, 134], smooth(-0.16, -0.45, h));
       const k = 0.86 + fine * 0.2 + noise(x * 23, z * 23) * 0.1, p = (j * TW + i) * 4;
       px[p] = c[0] * k; px[p + 1] = c[1] * k; px[p + 2] = c[2] * k; px[p + 3] = 255;
     }
     g.putImageData(img, 0, 0);
     const P = (x, z) => [(x + PAD) / sx, (z + PAD) / sx];
+    // 溪流與日月潭（僅景觀，不影響通行）
+    g.lineCap = g.lineJoin = 'round';
+    for (const [w, col] of [[6, 'rgba(176,164,120,.7)'], [3.2, '#4f97a8']]) { g.lineWidth = w; g.strokeStyle = col; G.streams.forEach(l => { g.beginPath(); l.forEach(([x, z], k) => { const [a, b] = P(x, z); if (!k) g.moveTo(a, b); else { const [c, d] = P(...l[k - 1]); g.quadraticCurveTo((a + c) / 2 + 9, (b + d) / 2 - 7, a, b); } }); g.stroke(); }); }
+    { const [a, b] = P(...G.lake); g.fillStyle = '#4595aa'; g.strokeStyle = 'rgba(190,180,130,.8)'; g.lineWidth = 2; g.beginPath(); g.ellipse(a, b, 13, 9, 0.5, 0, 7); g.fill(); g.stroke(); }
     // 城郊田畝
     D.CITIES.forEach(([, q, r], n) => {
       for (let k = 0; k < 9; k++) {
@@ -89,7 +111,7 @@
     });
     // 官道：沿實際可走的路徑
     const roads = [];
-    D.CITIES.forEach((a, i) => D.CITIES.forEach((b, j) => { if (j > i && C.dist({ q: a[1], r: a[2] }, { q: b[1], r: b[2] }) <= 7) roads.push(pathBetween(a, b)); }));
+    G.roads.forEach(([a, b]) => { const p = pathBetween(D.CITIES[a], D.CITIES[b]); if (p.length) roads.push(p); });
     g.lineCap = g.lineJoin = 'round';
     for (const [w, col] of [[8, 'rgba(92,72,42,.4)'], [4.5, 'rgba(205,180,126,.85)']]) {
       g.lineWidth = w; g.strokeStyle = col;
@@ -174,24 +196,25 @@
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
     renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
-    scene = new T.Scene(); scene.background = new T.Color('#b9c6c6'); scene.fog = new T.Fog('#b9c6c6', 34, 72);
-    cam = new T.PerspectiveCamera(38, 1, 0.5, 120);
+    scene = new T.Scene(); scene.background = new T.Color('#b9c6c6'); scene.fog = new T.Fog('#b9c6c6', 48, 125);
+    cam = new T.PerspectiveCamera(38, 1, 0.5, 180);
     scene.add(new T.HemisphereLight('#dfe9f2', '#7a6a4c', 1.5));
-    const sun = new T.DirectionalLight('#ffe3b0', 2.7); sun.position.set(W / 2 - 18, 24, DEP / 2 - 8); sun.target.position.set(W / 2, 0, DEP / 2); sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 20, bottom: -20, near: 1, far: 70 }); sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.03;
+    sun = new T.DirectionalLight('#ffe3b0', 2.7); sun.position.set(W / 2 - 18, 24, DEP / 2 - 8); sun.target.position.set(W / 2, 0, DEP / 2); sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 80 }); sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.03;
     scene.add(sun, sun.target);
-    // 河道：相鄰水格相連，並向地圖外延伸
-    rivers = []; const wet = (q, r) => map[r] && 'wr'.includes(map[r][q] || '.');
-    for (let r = 0; r < D.H; r++) for (let q = 0; q < D.W; q++) if (wet(q, r)) C.neighbors(q, r).forEach(([a, b]) => { if (b > r && wet(a, b)) rivers.push([hx(q, r), hz(r), hx(a, b), hz(b)]); });
-    rivers.push([hx(11, 0), hz(0), hx(11, 0) + 2, -PAD], [hx(11, 14), hz(14), hx(11, 14) - 3, DEP + PAD]);
+    // 河道與渡口
+    rivers = []; G.rivers.forEach(([, l]) => { for (let k = 1; k < l.length; k++) rivers.push([...l[k - 1], ...l[k]]); });
+    for (let r = 0; r < D.H; r++) for (let q = 0; q < D.W; q++) if (map[r][q] === 'r') fordCells.push([hx(q, r), hz(r)]);
     grid = new Float32Array((GX + 1) * (GZ + 1));
     const pos = [], uv = [], idx = [], n = GX + 1;
     for (let j = 0; j <= GZ; j++) for (let i = 0; i <= GX; i++) { const x = i * STEP - PAD, z = j * STEP - PAD, h = rawHeight(x, z); grid[j * n + i] = h; pos.push(x, h, z); uv.push((x + PAD) / (W + PAD * 2), 1 - (z + PAD) / (DEP + PAD * 2)); if (i < GX && j < GZ) { const a = j * n + i; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1); } }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
     groundMat = new T.MeshLambertMaterial({ map: paintGround() });
     const ground = new T.Mesh(g, groundMat); ground.receiveShadow = true; ground.castShadow = true; scene.add(ground);
-    waterMat = new T.MeshPhongMaterial({ color: '#3d7f95', transparent: true, opacity: 0.78, shininess: 90, specular: '#cfe6ee' });
-    const wg = new T.PlaneGeometry(9, DEP + PAD * 2, 24, 120); wg.rotateX(-Math.PI / 2); const water = new T.Mesh(wg, waterMat); water.position.set(hx(11, 7), WATER, DEP / 2); water.receiveShadow = true; scene.add(water); V.water = water;
+    waterMat = new T.MeshPhongMaterial({ color: '#3d7f95', transparent: true, opacity: 0.78, shininess: 40, specular: '#26363a' });
+    const wg = new T.PlaneGeometry(W + 90, DEP + 90, 90, 110); wg.rotateX(-Math.PI / 2); const water = new T.Mesh(wg, waterMat); water.position.set(W / 2, WATER, DEP / 2); scene.add(water); V.water = water;
+    const floor = new T.Mesh(new T.PlaneGeometry(400, 400), new T.MeshLambertMaterial({ color: 'rgb(37,67,72)' })); floor.rotation.x = -Math.PI / 2; floor.position.set(W / 2, -0.97, DEP / 2); scene.add(floor);
+    G.places.concat(G.peaks).forEach(p => { const el = label(p.h ? 'geo peak' : /海峽|洋/.test(p.name) ? 'geo sea' : 'geo'); el.textContent = p.name; marks.push({ el, x: p.x, z: p.z, y: Math.max(H(p.x, p.z), 0) + (p.h ? 0.5 : 0.1) }); });
     buildModels(); plantTrees();
     hiGroup = new T.Group(); scene.add(hiGroup);
     const lp = []; for (let r = 0; r < D.H; r++) for (let q = 0; q < D.W; q++) { if (D.TERRAIN[map[r][q]].cost > 9) continue; for (let k = 0; k < 6; k++) { const a = corner(q, r, k, 0.97), b = corner(q, r, k + 1, 0.97); lp.push(...a, ...b); } }
@@ -212,9 +235,9 @@
   V.hurry = () => { speed = 60; };
   function plantTrees() {
     const pine = [], leaf = [];
-    const add = (x, z, s) => { const h = H(x, z); if (h < 0.02 || h > 1.6 || D.CITIES.some(c => Math.hypot(x - hx(c[1], c[2]), z - hz(c[2])) < 1.25)) return; (hash(x * 91, z * 77) < 0.55 ? pine : leaf).push([x, h, z, s]); };
-    for (let r = 0; r < D.H; r++) for (let q = 0; q < D.W; q++) { const k = map[r][q] === 'f' ? 17 : map[r][q] === 'h' ? 3 : map[r][q] === '.' ? 1 : map[r][q] === 'm' ? 5 : 0; for (let i = 0; i < k; i++) { const a = hash(q * 31 + i, r * 17) * 6.283, d = Math.sqrt(hash(q + i * 7, r * 5 + i)) * 0.92; add(hx(q, r) + Math.cos(a) * d, hz(r) + Math.sin(a) * d, 0.75 + hash(i, q * r + 3) * 0.6); } }
-    for (let i = 0; i < 700; i++) { const x = hash(i, 5) * (W + PAD * 2) - PAD, z = hash(i, 9) * (DEP + PAD * 2) - PAD; if (x < -0.3 || x > W + 0.3 || z < -0.3 || z > DEP + 0.3) add(x, z, 1 + hash(i, 2) * 0.6); }
+    const add = (x, z, s) => { const h = H(x, z); if (h < 0.05 || h > 2.4 || D.CITIES.some(c => Math.hypot(x - hx(c[1], c[2]), z - hz(c[2])) < 1.25)) return; (hash(x * 91, z * 77) < 0.55 ? pine : leaf).push([x, h, z, s]); };
+    for (let r = 0; r < D.H; r++) for (let q = 0; q < D.W; q++) { const k = map[r][q] === 'f' ? 17 : map[r][q] === 'h' ? 3 : map[r][q] === '.' ? 1 : map[r][q] === 'm' ? 13 : 0; for (let i = 0; i < k; i++) { const a = hash(q * 31 + i, r * 17) * 6.283, d = Math.sqrt(hash(q + i * 7, r * 5 + i)) * 0.92; add(hx(q, r) + Math.cos(a) * d, hz(r) + Math.sin(a) * d, 0.75 + hash(i, q * r + 3) * 0.6); } }
+    for (let i = 0; i < 700; i++) { const x = hash(i, 5) * (W + PAD * 2) - PAD, z = hash(i, 9) * (DEP + PAD * 2) - PAD; if (map[clamp(Math.round((z - 1) / 1.5), 0, D.H - 1)][clamp(Math.round((x - SQ / 2) / SQ), 0, D.W - 1)] === 's') add(x, z, 0.8 + hash(i, 2) * 0.4); }
     const pg = merge([[cyl(0.02, 0.03, 0.14, 5), '#5a412b', 0, 0.06, 0], [cone(0.15, 0.24, 6), '#ffffff', 0, 0.2, 0], [cone(0.11, 0.22, 6), '#ffffff', 0, 0.34, 0]]);
     const lgeo = merge([[cyl(0.02, 0.03, 0.16, 5), '#5a412b', 0, 0.07, 0], [new T.IcosahedronGeometry(0.14, 0), '#ffffff', 0, 0.24, 0], [new T.IcosahedronGeometry(0.1, 0), '#ffffff', 0.08, 0.3, 0.03]]);
     [[pg, pine], [lgeo, leaf]].forEach(([geo, list]) => {
@@ -226,7 +249,7 @@
   V.season = function (month) {
     const k = month < 2 || month === 11 ? 3 : month < 5 ? 0 : month < 8 ? 1 : 2;
     groundMat.color.set(['#ffffff', '#eaf7dc', '#ffe6bd', '#e3ecf8'][k]);
-    treeMats[0].color.set(['#4c7a4a', '#3c7040', '#5b7440', '#6d8c80'][k]); treeMats[1].color.set(['#eea9bb', '#69a048', '#d8782f', '#a8937c'][k]);
+    treeMats[0].color.set(['#4c7a4a', '#3c7040', '#5b7440', '#6d8c80'][k]); treeMats[1].color.set(['#eea9bb', '#69a048', '#d8782f', '#8d9a5c'][k]);
     const sky = ['#c6cfca', '#b5cdd2', '#d3c6ac', '#c9d3dc'][k]; scene.background.set(sky); scene.fog.color.set(sky);
   };
   const corner = (q, r, k, s) => { const a = Math.PI / 3 * k + Math.PI / 6, x = hx(q, r) + Math.cos(a) * s, z = hz(r) + Math.sin(a) * s; return [x, Math.max(H(x, z), WATER) + 0.045, z]; };
@@ -269,7 +292,7 @@
     if (!v) { const g = new T.Group(); g.position.set(hx(c.q, c.r), 0.14, hz(c.r)); const a = new T.Mesh(castleGeo, sharedMat); a.castShadow = a.receiveShadow = true; g.add(a); scene.add(g); v = cities[c.id] = { g, el: label('city'), x: g.position.x, z: g.position.z }; if (c.id < 4) g.scale.setScalar(1.12); }
     if (v.f !== f) {
       if (v.roof) { v.g.remove(v.roof); v.g.remove(v.flag); dropBanner(v.flag); }
-      v.roof = new T.Mesh(roofGeo, factionMat(f)); v.roof.castShadow = true; v.flag = banner(f, 1); v.flag.position.set(0, 1.35, 0); v.g.add(v.roof, v.flag); v.f = f;
+      v.roof = new T.Mesh(roofGeo, factionMat(f)); v.roof.castShadow = true; v.flag = banner(f, 0.85); v.flag.position.set(0.7, 0.75, -0.64); v.g.add(v.roof, v.flag); v.f = f;
     }
   }
   function cityLabel(c, f) {
@@ -371,8 +394,12 @@
   V.focus = (q, r) => { look.goal = [hx(q, r), hz(r)]; };
   V.jump = (q, r, dist) => { look.x = hx(q, r); look.z = hz(r); if (dist) look.dist = dist; look.goal = null; };
   V.pan = (dx, dy) => { const k = look.dist * 0.72 / V.h; look.goal = null; const c = Math.cos(look.yaw), s = Math.sin(look.yaw), a = -dx * k, b = -dy * k * 1.35; look.x += a * c + b * s; look.z += -a * s + b * c; };
-  V.zoom = k => { look.dist = clamp(look.dist * k, 7, 40); };
+  V.zoom = k => { look.dist = clamp(look.dist * k, 7, 78); };
   V.rotate = d => { look.yaw = clamp(look.yaw + d, -0.9, 0.9); };
+  let wf = 0, sunAt = [-99, 0];
+  V.view = () => ({ x: look.x, z: look.z, dist: look.dist, W, DEP });
+  V.goto = (x, z) => { look.goal = null; look.x = x; look.z = z; };
+  V.spot = (q, r) => [hx(q, r), hz(r)];
   const P = new T.Vector3();
   function screen(x, y, z) { P.set(x, y, z).project(cam); return [(P.x + 1) / 2 * V.w, (1 - P.y) / 2 * V.h, P.z < 1]; }
   const ray = new T.Raycaster();
@@ -383,7 +410,7 @@
     const test = (x, y, z, q, r) => { const [a, b] = screen(x, y, z), k = Math.hypot(a - px, b - py); if (k < bd) { bd = k; best = [q, r]; } };
     Object.values(units).forEach(v => test(v.x, v.g.position.y + 0.25, v.z, v.q, v.r)); D.CITIES.forEach(c => test(hx(c[1], c[2]), 0.6, hz(c[2]), c[1], c[2]));
     if (best) return best;
-    for (let t = 1; t < 90; t += 0.05) { const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t; if (y > 6) continue; if (y <= Math.max(H(x, z), WATER)) { const r0 = Math.round((z - 1) / 1.5); let hit = null, m = 1.05; for (let r = r0 - 1; r <= r0 + 1; r++) for (let q = 0; q < D.W; q++) { const k = Math.hypot(hx(q, r) - x, hz(r) - z); if (r >= 0 && r < D.H && k < m) { m = k; hit = [q, r]; } } return hit; } }
+    for (let t = 1; t < 130; t += 0.05) { const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t; if (y > 6) continue; if (y <= Math.max(H(x, z), WATER)) { const r0 = Math.round((z - 1) / 1.5); let hit = null, m = 1.05; for (let r = r0 - 1; r <= r0 + 1; r++) for (let q = 0; q < D.W; q++) { const k = Math.hypot(hx(q, r) - x, hz(r) - z); if (r >= 0 && r < D.H && k < m) { m = k; hit = [q, r]; } } return hit; } }
     return null;
   };
   V.at = (q, r) => screen(hx(q, r), Math.max(H(hx(q, r), hz(r)), WATER) + 0.05, hz(r));
@@ -392,19 +419,21 @@
     for (const w of tweens.slice()) { w.t += dt; w.fn(Math.min(1, w.t / w.dur)); if (w.t >= w.dur) { const i = tweens.indexOf(w); if (i >= 0) tweens.splice(i, 1); w.end(); } }
     if (look.goal) { const k = 1 - Math.exp(-dt * 6 * speed); look.x += (look.goal[0] - look.x) * k; look.z += (look.goal[1] - look.z) * k; if (Math.hypot(look.goal[0] - look.x, look.goal[1] - look.z) < 0.03) look.goal = null; }
     look.x = clamp(look.x, 1, W - 1); look.z = clamp(look.z, 1, DEP - 1); look.shake *= Math.exp(-dt * 7);
-    const pitch = 0.78 + clamp((look.dist - 10) / 30, 0, 1) * 0.26, hd = Math.cos(pitch) * look.dist, sh = look.shake;
+    const pitch = 0.78 + clamp((look.dist - 10) / 50, 0, 1) * 0.42, hd = Math.cos(pitch) * look.dist, sh = look.shake;
     cam.position.set(look.x + Math.sin(look.yaw) * hd + (Math.random() - 0.5) * sh, Math.sin(pitch) * look.dist + (Math.random() - 0.5) * sh, look.z + Math.cos(look.yaw) * hd);
     cam.lookAt(look.x, 0.2, look.z); cam.setViewOffset(V.w, V.h, V.inset.right / 2, V.inset.bottom / 2, V.w, V.h); cam.updateMatrixWorld();
-    const wp = V.water.geometry.attributes.position; for (let i = 0; i < wp.count; i++) wp.array[i * 3 + 1] = Math.sin(t * 1.6 + wp.array[i * 3] * 2 + wp.array[i * 3 + 2] * 1.4) * 0.018; wp.needsUpdate = true; V.water.geometry.computeVertexNormals();
+    if (Math.hypot(look.x - sunAt[0], look.z - sunAt[1]) > 3) { sunAt = [look.x, look.z]; sun.position.set(look.x - 18, 24, look.z - 8); sun.target.position.set(look.x, 0, look.z); renderer.shadowMap.needsUpdate = true; }
+    const wp = V.water.geometry.attributes.position; for (let i = 0; i < wp.count; i++) wp.array[i * 3 + 1] = Math.sin(t * 1.6 + wp.array[i * 3] * 2 + wp.array[i * 3 + 2] * 1.4) * 0.03; wp.needsUpdate = true; if (++wf % 3 === 0) V.water.geometry.computeVertexNormals();
     banners.forEach((b, n) => { const p = b.geometry.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(t * 5 - p.getX(i) * 9 + n) * 0.09 * p.getX(i) / 0.46); p.needsUpdate = true; });
     for (const id in units) { const v = units[id]; let d = v.face - v.army.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); v.army.rotation.y += d * Math.min(1, dt * 12); v.army.position.y = v.walking ? Math.abs(Math.sin(t * 14)) * 0.05 : 0; }
     for (const k in fires) fires[k].children.forEach(s => { const a = (t * 0.9 + s.userData.o) % 1; s.position.set(s.userData.x * (1 - a * 0.5), a * 1.1, s.userData.z * (1 - a * 0.5)); s.scale.setScalar(0.6 * (1 - a) + 0.12); s.material.opacity = 1 - a; });
     hiGroup.children.forEach(m => { m.material.opacity = m.userData.base * (0.8 + 0.2 * Math.sin(t * 4)); });
     if (ring.visible) { ring.material.opacity = 0.7 + 0.3 * Math.sin(t * 5); const v = units[V.ringUnit]; if (v) ring.position.set(v.x, v.g.position.y + 0.08, v.z); }
     const put = (el, x, y, z, k) => { const [a, b, ok] = screen(x, y, z); el.style.transform = `translate(${a.toFixed(1)}px,${b.toFixed(1)}px) translate(-50%,-50%)${k ? ` scale(${k})` : ''}`; el.style.display = ok && a > -80 && a < V.w + 80 && b > -40 && b < V.h + 40 ? '' : 'none'; };
-    const k = clamp(22 / look.dist, 0.72, 1.15).toFixed(2);
-    for (const id in cities) put(cities[id].el, cities[id].x, 0.1, cities[id].z + 1.15, k);
+    labels.classList.toggle('far', look.dist > 44); const k = clamp(22 / look.dist, 0.62, 1.15).toFixed(2);
+    for (const id in cities) put(cities[id].el, cities[id].x, 2.15, cities[id].z, k);
     for (const id in units) put(units[id].el, units[id].x, units[id].g.position.y + 1.12, units[id].z, k);
+    for (const m of marks) put(m.el, m.x, m.y, m.z, k);
     for (const f of floats.slice()) { f.t += dt * Math.max(1, speed * 0.7); put(f.el, f.x, f.y + f.t * 0.8, f.z, 1); f.el.style.opacity = clamp(2.4 - f.t * 1.8, 0, 1); if (f.t > 1.35) { f.el.remove(); floats.splice(floats.indexOf(f), 1); } }
     if (onFrame) onFrame();
   }
