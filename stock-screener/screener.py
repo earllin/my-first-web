@@ -521,7 +521,7 @@ th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
 <h2>買進前後</h2><ul><li>寫下進場理由,寫不出來就不買。</li>
 <li>理由消失、3 天沒脫離成本、跌破月線,任一成立就出場。</li>
 <li>有獲利、守穩 5 日線且再創高才加碼,不攤平。</li></ul>
-<p>規則未經回測,僅供篩選,不構成投資建議。</p></html>""", encoding="utf-8")
+<p>回測未能證明規則會賺錢(2026 年,詳見 README),僅供篩選,不構成投資建議。</p></html>""", encoding="utf-8")
     return base
 
 
