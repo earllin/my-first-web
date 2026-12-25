@@ -1,0 +1,91 @@
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+import screener as s
+
+WEEKS = ["20261127", "20261204", "20261211", "20261218"]
+BULL = {"bull": True, "day": "2026-01-21", "index": 1, "ma": 1}
+
+
+class Rules(unittest.TestCase):
+    def setUp(self):
+        self.db = s.open_db(":memory:")
+
+    def prices(self, code, closes, value=1e8):
+        for i, c in enumerate(closes):
+            d = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
+            self.db.execute("insert or ignore into days values(?,?)", (d, 100 + i))
+            self.db.execute("insert into quotes values(?,?,?,?,?)", (d, code, "測試", c, value))
+
+    def chips(self, code, retail, big):
+        self.db.executemany("insert into chips values(?,?,?,?)",
+                            [(w, code, r, b) for w, r, b in zip(WEEKS, retail, big)])
+
+    def test_breakout_needs_strict_new_high(self):
+        self.prices("1111", [100] * 20 + [101])
+        self.prices("2222", [100] * 20 + [100])
+        self.prices("3333", [100] * 20 + [101], value=1e6)
+        st = s.price_stats(self.db, "2026-01-21", 5e7)
+        self.assertTrue(st["1111"]["breakout"])
+        self.assertAlmostEqual(st["1111"]["ma20"], 100.05)
+        self.assertFalse(st["2222"]["breakout"])
+        self.assertNotIn("3333", st)
+
+    def test_jump_flag(self):
+        self.prices("1111", [100] * 10 + [50] * 11)
+        self.assertTrue(s.price_stats(self.db, "2026-01-21", 0)["1111"]["jump"])
+
+    def test_crocodile(self):
+        self.chips("1", [30, 29, 28, 27], [50, 51, 51, 52])
+        self.chips("2", [30, 29, 29, 27], [50, 51, 51, 52])
+        self.chips("3", [30, 29, 28, 27], [50, 51, 51, 50])
+        self.chips("4", [30, 29], [50, 51])
+        self.assertTrue(s.crocodile(self.db, "1", WEEKS)["ok"])
+        self.assertFalse(s.crocodile(self.db, "2", WEEKS)["ok"])
+        self.assertFalse(s.crocodile(self.db, "3", WEEKS)["ok"])
+        self.assertIsNone(s.crocodile(self.db, "4", WEEKS))
+
+    def test_position(self):
+        self.assertEqual(s.position(100, 92, 1e6, .01), (1250, 416))
+        self.assertEqual(s.position(100, 99.9, 1e6, .01)[0], 2000)  # 20% 上限
+        self.assertEqual(s.position(90, 92, 1e6, .01), (0, 0))
+
+    def test_screen_and_report(self):
+        for c, last in (("1111", 101), ("2222", 99), ("3333", 101)):
+            self.prices(c, [100] * 20 + [last])
+        for c in ("1111", "2222"):
+            self.chips(c, [30, 29, 28, 27], [50, 51, 51, 52])
+        st = s.price_stats(self.db, "2026-01-21", 0)
+        p, w, u = s.screen(self.db, st, WEEKS, BULL, 1e6, .01)
+        self.assertEqual(([r["code"] for r in p], [r["code"] for r in w], u),
+                         (["1111"], ["2222"], ["3333"]))
+        with tempfile.TemporaryDirectory() as d:
+            base = s.write_reports(Path(d), BULL, WEEKS, p, w, u, 3)
+            self.assertIn("1111", Path(f"{base}.html").read_text(encoding="utf-8"))
+            self.assertIn("候選,1111", Path(f"{base}.csv").read_text(encoding="utf-8-sig"))
+
+
+class Parsers(unittest.TestCase):
+    def test_tdcc_csv_levels(self):
+        rows = "\n".join(f"20261218,2330  ,{i},1,1,{i}" for i in range(1, 18))
+        day, d = s.parse_tdcc_csv("日期,代號,分級,人數,股數,比例\n" + rows)
+        self.assertEqual((day, d), ("20261218", {"2330": (36.0, 54.0)}))
+
+    def test_tdcc_page(self):
+        page = "".join(f"<tr><td>{i}</td><td>x</td><td>1</td><td>1</td><td>{i}.0</td></tr>"
+                       for i in range(1, 16))
+        self.assertEqual(s.parse_tdcc_page(page), (36, 54))
+        self.assertIsNone(s.parse_tdcc_page("<p>查無此資料</p>"))
+
+    def test_quotes_skip_etf_and_no_trade(self):
+        t = [{"fields": ["代號", "名稱", "收盤", "成交金額"],
+              "data": [["0050", "ETF", "1", "1"], ["2330", "台積電", "1,000.5", "9"],
+                       ["1234", "無成交", "--", "0"]]}]
+        self.assertEqual(s.parse_quotes(t, ("代號", "名稱", "收盤", "成交金額")),
+                         [("2330", "台積電", 1000.5, 9)])
+
+
+if __name__ == "__main__":
+    unittest.main()

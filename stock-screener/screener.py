@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+"""台股挑股程式:籌碼(鱷魚口)+ 右側動能。只用 Python 標準函式庫。
+
+用法:python screener.py --capital 1000000
+"""
+import argparse
+import csv
+import gzip
+import html
+import http.client
+import http.cookiejar
+import io
+import json
+import re
+import sqlite3
+import ssl
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+HIGH_DAYS = 20      # 收盤需高於前 N 日最高收盤
+MA_DAYS = 20        # 月線
+CHIP_WEEKS = 3      # 散戶連續減少週數
+RETAIL = range(1, 9)    # 集保分級 1-8:50 張以下
+BIG = range(12, 16)     # 集保分級 12-15:超過 400 張
+MAX_POSITION = 0.20     # 單檔最多占總資金比例
+TDCC_PAGE = "https://www.tdcc.com.tw/portal/zh/smWeb/qryStock"
+
+
+class DataError(RuntimeError):
+    pass
+
+
+# ---------- 下載 ----------
+class Client:
+    def __init__(self, delay):
+        ctx = ssl.create_default_context()
+        # Python 3.13 起的嚴格格式檢查會拒絕部分台灣官方憑證;憑證鏈與主機名稱仍會驗證
+        ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=ctx),
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.opener.addheaders = [("User-Agent", "Mozilla/5.0"),
+                                  ("Accept-Encoding", "gzip")]
+        self.delay = delay
+
+    def get(self, url, form=None):
+        body = urllib.parse.urlencode(form).encode() if form else None
+        for attempt in range(3):
+            time.sleep(self.delay * (attempt + 1))
+            try:
+                with self.opener.open(url, body, timeout=60) as r:
+                    data = r.read()
+                    if r.headers.get("Content-Encoding") == "gzip":
+                        data = gzip.decompress(data)
+                    return data.decode("utf-8-sig")
+            except (OSError, EOFError, http.client.HTTPException, UnicodeDecodeError) as e:
+                error = e
+        raise DataError(f"下載失敗:{url}\n  {error}")
+
+    def json(self, url):
+        text = self.get(url)
+        try:
+            return json.loads(text)
+        except ValueError:
+            raise DataError(f"回應不是 JSON(可能被限流,請稍後再試):{url}") from None
+
+
+def num(s):
+    try:
+        return float(str(s).replace(",", "").strip())
+    except ValueError:
+        return None
+
+
+def is_common_stock(code):
+    return bool(re.fullmatch(r"[1-9]\d{3}", code))
+
+
+def find_table(tables, *needed):
+    """回傳 (欄名->位置, 資料列)。"""
+    for t in tables or []:
+        fields = [re.sub(r"<[^>]*>|\s", "", f) for f in t.get("fields") or []]
+        if all(n in fields for n in needed):
+            return {f: i for i, f in reversed(list(enumerate(fields)))}, t.get("data") or []
+    return None, []
+
+
+def parse_quotes(tables, names):
+    """names = (代號, 名稱, 收盤, 成交金額) 欄名。"""
+    col, data = find_table(tables, *names)
+    if col is None:
+        return []
+    out = []
+    for row in data:
+        code, name, close, value = (str(row[col[n]]).strip() for n in names)
+        if is_common_stock(code) and num(close):
+            out.append((code, name, num(close), num(value) or 0))
+    return out
+
+
+def fetch_twse(client, day):
+    """回傳 (大盤收盤, 個股);非交易日回傳 None。"""
+    d = client.json("https://www.twse.com.tw/exchangeReport/MI_INDEX"
+                    f"?response=json&date={day:%Y%m%d}&type=ALLBUT0999")
+    stat = str(d.get("stat", ""))
+    if stat != "OK":
+        if "沒有符合條件" in stat:
+            return None
+        raise DataError(f"證交所 {day} 回應異常:{stat}")
+    quotes = parse_quotes(d.get("tables"), ("證券代號", "證券名稱", "收盤價", "成交金額"))
+    col, data = find_table(d.get("tables"), "指數", "收盤指數")
+    index = next((num(r[col["收盤指數"]]) for r in data
+                  if str(r[col["指數"]]).strip() == "發行量加權股價指數"), None) if col else None
+    if not quotes or index is None:
+        raise DataError(f"證交所 {day} 的資料格式與預期不同")
+    return index, quotes
+
+
+def fetch_tpex(client, day):
+    q = urllib.parse.urlencode({"date": f"{day:%Y/%m/%d}", "type": "EW", "response": "json"})
+    d = client.json(f"https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?{q}")
+    tables = d.get("tables")
+    for value in ("成交金額(元)", "成交金額"):
+        quotes = parse_quotes(tables, ("代號", "名稱", "收盤", value))
+        if quotes:
+            return quotes
+    return []
+
+
+def parse_tdcc_csv(text):
+    """集保開放資料 -> (日期, {代號: (散戶%, 大戶%)})。"""
+    rows = csv.reader(io.StringIO(text))
+    next(rows, None)
+    day, acc = None, {}
+    for r in rows:
+        if len(r) < 6 or not is_common_stock(r[1].strip()):
+            continue
+        day = r[0].strip()
+        level, pct = int(r[2]), num(r[5]) or 0
+        a = acc.setdefault(r[1].strip(), [0.0, 0.0])
+        if level in RETAIL:
+            a[0] += pct
+        elif level in BIG:
+            a[1] += pct
+    if not acc:
+        raise DataError("集保開放資料格式與預期不同")
+    return day, {k: tuple(v) for k, v in acc.items()}
+
+
+class TdccQuery:
+    """集保網站的個股歷史查詢,用來補過去幾週的資料。"""
+
+    def __init__(self, client):
+        self.client = client
+        self.page = client.get(TDCC_PAGE)
+        block = re.search(r"<select[^>]*scaDate.*?</select>", self.page, re.S)
+        self.dates = sorted(set(re.findall(r'value="(\d{8})"', block[0])) if block else [])
+        if len(self.dates) <= CHIP_WEEKS:
+            raise DataError("集保查詢頁格式與預期不同")
+
+    def fetch(self, code, day):
+        form = {}
+        for tag in re.findall(r"<input[^>]*>", self.page):
+            a = dict(re.findall(r'(\w+)="([^"]*)"', tag))
+            if a.get("type") == "hidden" and a.get("name"):
+                form[a["name"]] = html.unescape(a.get("value", ""))
+        form.update(scaDate=day, sqlMethod="StockNo", stockNo=code, stockName="")
+        self.page = self.client.get(TDCC_PAGE, form)
+        return parse_tdcc_page(self.page)
+
+
+def parse_tdcc_page(page):
+    """回傳 (散戶%, 大戶%);查無資料回傳 None。"""
+    levels = {}
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
+        c = [re.sub(r"<[^>]*>|\s|&nbsp;", "", x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
+        if len(c) == 5 and c[0].isdigit() and num(c[4]) is not None:
+            levels[int(c[0])] = num(c[4])
+    if not all(i in levels for i in range(1, 16)):
+        return None
+    return sum(levels[i] for i in RETAIL), sum(levels[i] for i in BIG)
+
+
+# ---------- 快取 ----------
+def open_db(path):
+    db = sqlite3.connect(path)
+    db.executescript("""
+      create table if not exists days(day text primary key, idx real);  -- idx 為 NULL 代表休市
+      create table if not exists quotes(day text, code text, name text, close real, value real,
+                                        primary key(day, code));
+      create table if not exists chips(day text, code text, retail real, big real,
+                                       primary key(day, code));
+    """)
+    return db
+
+
+def update_prices(db, client, today, need):
+    day, got, tried = today, 0, 0
+    while got < need:
+        tried += 1
+        if tried > need * 3:
+            raise DataError("找不到足夠的交易日資料")
+        key = day.isoformat()
+        cached = db.execute("select idx from days where day=?", (key,)).fetchone()
+        if cached:
+            got += cached[0] is not None
+        elif day.weekday() < 5:
+            print(f"  日收盤 {key}({got + 1}/{need})", flush=True)
+            res = fetch_twse(client, day)
+            if res is None:
+                if day < today:
+                    db.execute("insert into days values(?,null)", (key,))
+            else:
+                otc = fetch_tpex(client, day)
+                if otc:
+                    db.executemany("insert or replace into quotes values(?,?,?,?,?)",
+                                   [(key, *q) for q in res[1] + otc])
+                    db.execute("insert into days values(?,?)", (key, res[0]))
+                    got += 1
+                elif day < today:
+                    raise DataError(f"櫃買中心 {key} 沒有資料或格式改變")
+            db.commit()
+        day -= timedelta(days=1)
+
+
+def update_chips(db, client, codes):
+    """更新集保資料,回傳要比較的週別(由舊到新)。"""
+    day, snap = parse_tdcc_csv(client.get("https://opendata.tdcc.com.tw/getOD.ashx?id=1-5"))
+    db.executemany("insert or replace into chips values(?,?,?,?)",
+                   [(day, c, *v) for c, v in snap.items()])
+    db.commit()
+    query = TdccQuery(client)
+    weeks = query.dates[-(CHIP_WEEKS + 1):]
+    for i, code in enumerate(codes, 1):
+        have = {r[0] for r in db.execute("select day from chips where code=?", (code,))}
+        missing = [w for w in weeks if w not in have]
+        if missing:
+            print(f"  集保歷史 {code}({i}/{len(codes)})", flush=True)
+        for w in missing:
+            v = query.fetch(code, w)
+            if v:
+                db.execute("insert or replace into chips values(?,?,?,?)", (w, code, *v))
+        db.commit()
+    return weeks
+
+
+# ---------- 規則 ----------
+def market_state(db):
+    rows = db.execute("select day, idx from days where idx is not null order by day desc limit ?",
+                      (MA_DAYS,)).fetchall()
+    ma = sum(r[1] for r in rows) / len(rows)
+    return {"day": rows[0][0], "index": rows[0][1], "ma": ma, "bull": rows[0][1] > ma}
+
+
+def price_stats(db, last_day, min_value):
+    """計算每檔的月線與前高。資料不足、當日未成交、流動性不足者排除。"""
+    series = {}
+    first = db.execute("select min(day) from (select day from days where idx is not null "
+                       "order by day desc limit ?)", (HIGH_DAYS + 1,)).fetchone()[0]
+    for r in db.execute("select code, name, day, close, value from quotes "
+                        "where day>=? order by day", (first,)):
+        series.setdefault(r[0], []).append(r)
+    out = {}
+    for code, rows in series.items():
+        if len(rows) < HIGH_DAYS + 1 or rows[-1][2] != last_day:
+            continue
+        close = [r[3] for r in rows]
+        value = sum(r[4] for r in rows[-20:]) / 20
+        if value < min_value:
+            continue
+        ma = sum(close[-MA_DAYS:]) / MA_DAYS
+        prev_high = max(close[-HIGH_DAYS - 1:-1])
+        # 台股單日漲跌幅上限 10%,超過代表除權息、減資或分割,均線會失真
+        jump = any(abs(b / a - 1) > 0.105 for a, b in zip(close, close[1:]))
+        out[code] = {"code": code, "name": rows[-1][1], "close": close[-1], "ma20": ma,
+                     "prev_high": prev_high, "value": value, "jump": jump,
+                     "breakout": close[-1] > ma and close[-1] > prev_high}
+    return out
+
+
+def crocodile(db, code, weeks):
+    """鱷魚口:散戶比例逐週下降,且大戶比例高於期初。資料不全回傳 None。"""
+    rows = dict((r[0], r[1:]) for r in db.execute(
+        "select day, retail, big from chips where code=?", (code,)))
+    if any(w not in rows for w in weeks):
+        return None
+    retail = [rows[w][0] for w in weeks]
+    big = [rows[w][1] for w in weeks]
+    return {"retail": retail[-1], "big": big[-1],
+            "retail_chg": retail[-1] - retail[0], "big_chg": big[-1] - big[0],
+            "ok": all(b < a - 1e-9 for a, b in zip(retail, retail[1:])) and big[-1] > big[0] + 1e-9}
+
+
+def position(close, stop, capital, risk):
+    """以月線為停損,回傳 (總股數上限, 第一筆 1/3)。"""
+    if close <= stop:
+        return 0, 0
+    shares = int(min(capital * risk / (close - stop), capital * MAX_POSITION / close))
+    return shares, shares // 3
+
+
+def screen(db, stats, weeks, market, capital, risk):
+    picks, watch, unknown = [], [], []
+    for code, s in stats.items():
+        c = crocodile(db, code, weeks)
+        if c is None:
+            if s["breakout"]:
+                unknown.append(code)
+            continue
+        if c["ok"]:
+            r = {**s, **c}
+            # 大盤在月線下時,部位減半
+            r["shares"], r["first"] = position(s["close"], s["ma20"], capital,
+                                               risk if market["bull"] else risk / 2)
+            (picks if s["breakout"] else watch).append(r)
+    for x in (picks, watch):
+        x.sort(key=lambda r: -r["big_chg"])
+    return picks, watch, unknown
+
+
+# ---------- 輸出 ----------
+COLUMNS = [("代號", "code", "{}"), ("名稱", "name", "{}"), ("收盤", "close", "{:.2f}"),
+           ("月線(停損)", "ma20", "{:.2f}"), ("前20日高", "prev_high", "{:.2f}"),
+           ("散戶%", "retail", "{:.2f}"), ("散戶3週變化", "retail_chg", "{:+.2f}"),
+           ("大戶%", "big", "{:.2f}"), ("大戶3週變化", "big_chg", "{:+.2f}"),
+           ("日均成交(億)", "value", "{:.2f}"), ("股數上限", "shares", "{}"),
+           ("第一筆", "first", "{}"), ("備註", "jump", "{}")]
+
+
+def cells(r, is_pick):
+    out = []
+    for _, key, fmt in COLUMNS:
+        v = r[key]
+        if key == "value":
+            v /= 1e8
+        elif key == "jump":
+            v = "近期有除權息/減資,均線失真" if v else ""
+        elif key in ("shares", "first") and not is_pick:
+            v = ""
+        out.append(fmt.format(v))
+    return out
+
+
+def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n):
+    outdir.mkdir(exist_ok=True)
+    base = outdir / f"picks-{market['day']}"
+    heads = [c[0] for c in COLUMNS]
+    with open(f"{base}.csv", "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["類別", *heads, "進場理由(自填)", "理由何時算消失(自填)"])
+        for label, rows in (("候選", picks), ("觀察", watch)):
+            w.writerows([label, *cells(r, label == "候選"), "", ""] for r in rows)
+
+    def table(rows, is_pick):
+        if not rows:
+            return "<p>沒有符合的股票。</p>"
+        body = "".join("<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in cells(r, is_pick))
+                       + "</tr>" for r in rows)
+        return ("<div class=s><table><tr>" + "".join(f"<th>{h}</th>" for h in heads)
+                + f"</tr>{body}</table></div>")
+
+    state = "月線之上,可積極" if market["bull"] else "月線之下,股數已減半,不用槓桿"
+    note = (f"<p>有 {len(unknown)} 檔突破但集保資料不全,未判斷:{'、'.join(unknown)}</p>"
+            if unknown else "")
+    Path(f"{base}.html").write_text(f"""<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width"><title>挑股結果 {market['day']}</title>
+<style>body{{font:16px/1.6 system-ui,"Microsoft JhengHei",sans-serif;max-width:1200px;margin:2em auto;padding:0 1em}}
+.s{{overflow-x:auto}}table{{border-collapse:collapse;font-size:14px;white-space:nowrap}}
+th,td{{padding:6px 10px;border-bottom:1px solid #ccc;text-align:right}}
+th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
+<h1>挑股結果 {market['day']}</h1>
+<p>加權指數 {market['index']:,.2f},月線 {market['ma']:,.2f}:{state}。
+流動性達標 {stats_n} 檔。籌碼期間 {weeks[0]} 至 {weeks[-1]}。</p>
+<h2>候選:籌碼與突破都符合({len(picks)})</h2>{table(picks, True)}{note}
+<h2>觀察:籌碼符合、尚未突破({len(watch)})</h2>
+<p>只涵蓋已有 {CHIP_WEEKS + 1} 週集保資料的股票;每週執行一次,累積 {CHIP_WEEKS + 1} 週後涵蓋全市場。</p>
+{table(watch, False)}
+<h2>買進前後</h2><ul><li>寫下進場理由,寫不出來就不買。</li>
+<li>理由消失、3 天沒脫離成本、跌破月線,任一成立就出場。</li>
+<li>有獲利、守穩 5 日線且再創高才加碼,不攤平。</li></ul>
+<p>規則未經回測,僅供篩選,不構成投資建議。</p></html>""", encoding="utf-8")
+    return base
+
+
+def main():
+    p = argparse.ArgumentParser(description="台股挑股:鱷魚口籌碼 + 20 日新高")
+    p.add_argument("--capital", type=float, default=1_000_000, help="總資金(預設 100 萬)")
+    p.add_argument("--risk", type=float, default=0.01, help="單筆最大虧損比例(預設 0.01)")
+    p.add_argument("--min-value", type=float, default=5e7, help="20 日均成交金額下限(預設 5000 萬)")
+    p.add_argument("--delay", type=float, default=3, help="每次連線間隔秒數(預設 3,太短會被封鎖)")
+    p.add_argument("--db", type=Path, default=HERE / "cache.sqlite")
+    p.add_argument("--out", type=Path, default=HERE / "output")
+    a = p.parse_args()
+    db, client = open_db(a.db), Client(a.delay)
+    try:
+        print("1/3 更新日收盤")
+        today = datetime.now(timezone(timedelta(hours=8)))
+        update_prices(db, client, today.date(), HIGH_DAYS + 1)
+        market = market_state(db)
+        stats = price_stats(db, market["day"], a.min_value)
+        breakout = sorted(c for c, s in stats.items() if s["breakout"])
+        print(f"2/3 更新集保籌碼(突破 {len(breakout)} 檔)")
+        weeks = update_chips(db, client, breakout)
+    except DataError as e:
+        sys.exit(f"錯誤:{e}")
+    print("3/3 篩選")
+    picks, watch, unknown = screen(db, stats, weeks, market, a.capital, a.risk)
+    base = write_reports(a.out, market, weeks, picks, watch, unknown, len(stats))
+    print(f"\n{market['day']} 大盤{'在月線上' if market['bull'] else '在月線下,股數減半'}")
+    for r in picks:
+        print(f"  {r['code']} {r['name']} 收盤 {r['close']:.2f} 停損 {r['ma20']:.2f} "
+              f"大戶 {r['big_chg']:+.2f}% 第一筆 {r['first']} 股")
+    print(f"候選 {len(picks)} 檔,觀察 {len(watch)} 檔,籌碼資料不全 {len(unknown)} 檔")
+    print(f"報告:{base}.html\n      {base}.csv")
+
+
+if __name__ == "__main__":
+    main()
