@@ -1,7 +1,13 @@
+import json
 import tempfile
+import threading
+import time
 import unittest
+import urllib.error
+import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import screener as s
 
@@ -94,6 +100,43 @@ class Parsers(unittest.TestCase):
                        ["1234", "無成交", "--", "0"]]}]
         self.assertEqual(s.parse_quotes(t, ("代號", "名稱", "收盤", "成交金額")),
                          [("2330", "台積電", 1000.5, 9)])
+
+
+class Web(unittest.TestCase):
+    def test_button_flow(self):
+        calls, gate = [], threading.Event()
+
+        def runner(args, log):
+            calls.append(1)
+            gate.wait(5)
+            raise s.DataError("測試錯誤")
+
+        with tempfile.TemporaryDirectory() as d:
+            app = s.App(SimpleNamespace(out=Path(d)), runner)
+            port = 18765
+            server = s.make_server(app, port)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{port}"
+            try:
+                self.assertIn("更新資料", urllib.request.urlopen(url + "/").read().decode())
+                bad = urllib.request.Request(url + "/update", b"", {"Origin": "http://evil.test"})
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(bad)
+                e.exception.close()
+                self.assertEqual(calls, [])
+                for _ in range(2):  # 連按兩次只跑一次
+                    urllib.request.urlopen(url + "/update", b"").close()
+                gate.set()
+                for _ in range(50):
+                    st = json.load(urllib.request.urlopen(url + "/status"))
+                    if not st["running"]:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual((len(calls), st["error"]), (1, True))
+                self.assertIn("測試錯誤", st["message"])
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":

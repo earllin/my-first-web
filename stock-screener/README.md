@@ -2,11 +2,14 @@
 
 籌碼選標的(鱷魚口),突破定時機(20 日新高)。需要 Python 3.9 以上,不用安裝套件。
 
+Windows:雙擊 `start.bat`,瀏覽器會開啟報告,按「更新資料」就會重抓並重新篩選。
+資金預設 100 萬元,可在 `start.bat` 修改 `--capital`。其他系統:
+
 ```
-python screener.py --capital 1000000
+python screener.py --serve --capital 1000000
 ```
 
-結果在 `output/`:HTML 報告,以及可用 Excel 開啟的 CSV。
+拿掉 `--serve` 則只產生報告。結果在 `output/`:HTML 報告,以及可用 Excel 開啟的 CSV。
 首次執行約 10 至 20 分鐘,之後有快取會快很多。建議每週集保資料更新後的週末執行。
 
 ## 候選條件(全部符合)

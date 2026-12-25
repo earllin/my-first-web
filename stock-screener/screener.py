@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """台股挑股程式:籌碼(鱷魚口)+ 右側動能。只用 Python 標準函式庫。
 
-用法:python screener.py --capital 1000000
+用法:python screener.py --serve            開啟有更新按鈕的網頁
+     python screener.py --capital 1000000  只產生報告
 """
 import argparse
 import csv
@@ -16,10 +17,13 @@ import re
 import sqlite3
 import ssl
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
+import webbrowser
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -201,7 +205,7 @@ def open_db(path):
     return db
 
 
-def update_prices(db, client, today, need):
+def update_prices(db, client, today, need, log=print):
     day, got, tried = today, 0, 0
     while got < need:
         tried += 1
@@ -212,7 +216,7 @@ def update_prices(db, client, today, need):
         if cached:
             got += cached[0] is not None
         elif day.weekday() < 5:
-            print(f"  日收盤 {key}({got + 1}/{need})", flush=True)
+            log(f"  日收盤 {key}({got + 1}/{need})")
             res = fetch_twse(client, day)
             if res is None:
                 if day < today:
@@ -230,7 +234,7 @@ def update_prices(db, client, today, need):
         day -= timedelta(days=1)
 
 
-def update_chips(db, client, codes):
+def update_chips(db, client, codes, log=print):
     """更新集保資料,回傳要比較的週別(由舊到新)。"""
     day, snap = parse_tdcc_csv(client.get("https://opendata.tdcc.com.tw/getOD.ashx?id=1-5"))
     db.executemany("insert or replace into chips values(?,?,?,?)",
@@ -242,7 +246,7 @@ def update_chips(db, client, codes):
         have = {r[0] for r in db.execute("select day from chips where code=?", (code,))}
         missing = [w for w in weeks if w not in have]
         if missing:
-            print(f"  集保歷史 {code}({i}/{len(codes)})", flush=True)
+            log(f"  集保歷史 {code}({i}/{len(codes)})")
         for w in missing:
             v = query.fetch(code, w)
             if v:
@@ -420,8 +424,167 @@ th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
     return base
 
 
+def run(a, log=print):
+    """更新資料並產生報告,回傳報告路徑(不含副檔名)。"""
+    db, client = open_db(a.db), Client(a.delay)
+    try:
+        log("1/3 更新日收盤")
+        today = datetime.now(timezone(timedelta(hours=8)))
+        update_prices(db, client, today.date(), HIGH_DAYS + 1, log)
+        market = market_state(db)
+        stats = price_stats(db, market["day"], a.min_value)
+        breakout = sorted(c for c, s in stats.items() if s["breakout"])
+        log(f"2/3 更新集保籌碼(突破 {len(breakout)} 檔)")
+        weeks = update_chips(db, client, breakout, log)
+        log("3/3 篩選")
+        picks, watch, unknown = screen(db, stats, weeks, market, a.capital, a.risk)
+        base = write_reports(a.out, market, weeks, picks, watch, unknown, len(stats))
+    finally:
+        db.close()
+    log(f"{market['day']} 大盤{'在月線上' if market['bull'] else '在月線下,股數減半'}")
+    for r in picks:
+        log(f"  {r['code']} {r['name']} 收盤 {r['close']:.2f} {r['action']}|"
+            f"上車 {r['buy_low']:.2f}~{r['buy_high']:.2f} 減碼 {r['trim']:.2f} 下車 {r['stop']:.2f} "
+            f"大戶 {r['big_chg']:+.2f}% 第一筆 {r['first']} 股")
+    log(f"完成:資料日 {market['day']},候選 {len(picks)} 檔,觀察 {len(watch)} 檔,"
+        f"籌碼資料不全 {len(unknown)} 檔")
+    return base
+
+
+# ---------- 本機網頁 ----------
+BAR = """<div style="position:sticky;top:0;background:#fff;padding:12px 0;border-bottom:1px solid #ccc">
+<button id="go" style="font:inherit;padding:8px 20px;cursor:pointer">更新資料</button>
+<span id="msg" role="status" style="margin-left:12px"></span></div>
+<script>
+const go = document.getElementById("go"), msg = document.getElementById("msg");
+let waiting = false;
+async function poll() {
+  try {
+    const s = await (await fetch("/status")).json();
+    go.disabled = s.running;
+    if (s.running) { waiting = true; msg.textContent = "更新中:" + s.message; }
+    else if (waiting && !s.error) { location.reload(); return; }
+    else { waiting = false; msg.textContent = s.message; }
+    if (s.running) setTimeout(poll, 1000);
+  } catch { go.disabled = false; msg.textContent = "連不到程式,請重新啟動後再試。"; }
+}
+go.onclick = async () => {
+  go.disabled = true; msg.textContent = "更新中"; waiting = true;
+  try { await fetch("/update", {method: "POST"}); } catch {}
+  poll();
+};
+poll();
+</script>"""
+
+
+class App:
+    def __init__(self, args, runner=run):
+        self.args, self.runner = args, runner
+        self.lock = threading.Lock()
+        self.state = {"running": False, "error": False, "message": ""}
+
+    def log(self, text):
+        print(text, flush=True)
+        self.state["message"] = text.strip()
+
+    def start(self):
+        with self.lock:
+            if self.state["running"]:
+                return
+            self.state = {"running": True, "error": False, "message": "準備中"}
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def work(self):
+        try:
+            self.runner(self.args, self.log)
+            now = datetime.now(timezone(timedelta(hours=8)))
+            self.log(f"{self.state['message']}(更新於 {now:%m/%d %H:%M})")
+        except Exception as e:  # 任何錯誤都要顯示在網頁上,而不是讓按鈕一直停用
+            self.state["error"] = True
+            self.log(f"更新失敗:{e}")
+        self.state["running"] = False
+
+    def page(self):
+        reports = sorted(self.args.out.glob("picks-*.html"))
+        if reports:
+            text = reports[-1].read_text(encoding="utf-8")
+        else:
+            text = ('<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>挑股</title>'
+                    '<style>body{font:16px/1.6 system-ui,sans-serif;max-width:1500px;margin:2em auto;'
+                    'padding:0 1em}</style><h1>還沒有報告</h1><p>按「更新資料」產生第一份,'
+                    '首次約需 10 至 20 分鐘。</p></html>')
+        return text.replace("<h1>", BAR + "<h1>", 1)
+
+
+def make_server(app, port):
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, code, body, kind):
+            data = body.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", kind + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def allowed(self):
+            # 擋掉其他網站對本機服務發出的請求
+            origin = self.headers.get("Origin")
+            if self.headers.get("Host") in hosts and (
+                    origin is None or origin.removeprefix("http://") in hosts):
+                return True
+            self.reply(403, "forbidden", "text/plain")
+            return False
+
+        def do_GET(self):
+            if not self.allowed():
+                return
+            if self.path == "/":
+                self.reply(200, app.page(), "text/html")
+            elif self.path == "/status":
+                self.reply(200, json.dumps(app.state), "application/json")
+            else:
+                self.reply(404, "not found", "text/plain")
+
+        def do_POST(self):
+            if not self.allowed():
+                return
+            if self.path == "/update":
+                app.start()
+                self.reply(202, "{}", "application/json")
+            else:
+                self.reply(404, "not found", "text/plain")
+
+        def log_message(self, *args):
+            pass
+
+    class Server(ThreadingHTTPServer):
+        # Windows 上開啟此選項會讓兩個程式同時占用同一埠號
+        allow_reuse_address = sys.platform != "win32"
+
+    return Server(("127.0.0.1", port), Handler)
+
+
+def serve(args):
+    url = f"http://127.0.0.1:{args.port}/"
+    try:
+        server = make_server(App(args), args.port)
+    except OSError:
+        sys.exit(f"埠號 {args.port} 已被使用。若程式已開啟,請直接瀏覽 {url},或改用 --port。")
+    print(f"網頁已開啟:{url}\n關閉這個視窗即可結束程式。")
+    webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
 def main():
     p = argparse.ArgumentParser(description="台股挑股:鱷魚口籌碼 + 20 日新高")
+    p.add_argument("--serve", action="store_true", help="開啟有更新按鈕的本機網頁")
+    p.add_argument("--port", type=int, default=8765, help="網頁埠號(預設 8765)")
     p.add_argument("--capital", type=float, default=1_000_000, help="總資金(預設 100 萬)")
     p.add_argument("--risk", type=float, default=0.01, help="單筆最大虧損比例(預設 0.01)")
     p.add_argument("--min-value", type=float, default=5e7, help="20 日均成交金額下限(預設 5000 萬)")
@@ -429,27 +592,12 @@ def main():
     p.add_argument("--db", type=Path, default=HERE / "cache.sqlite")
     p.add_argument("--out", type=Path, default=HERE / "output")
     a = p.parse_args()
-    db, client = open_db(a.db), Client(a.delay)
+    if a.serve:
+        return serve(a)
     try:
-        print("1/3 更新日收盤")
-        today = datetime.now(timezone(timedelta(hours=8)))
-        update_prices(db, client, today.date(), HIGH_DAYS + 1)
-        market = market_state(db)
-        stats = price_stats(db, market["day"], a.min_value)
-        breakout = sorted(c for c, s in stats.items() if s["breakout"])
-        print(f"2/3 更新集保籌碼(突破 {len(breakout)} 檔)")
-        weeks = update_chips(db, client, breakout)
+        base = run(a)
     except DataError as e:
         sys.exit(f"錯誤:{e}")
-    print("3/3 篩選")
-    picks, watch, unknown = screen(db, stats, weeks, market, a.capital, a.risk)
-    base = write_reports(a.out, market, weeks, picks, watch, unknown, len(stats))
-    print(f"\n{market['day']} 大盤{'在月線上' if market['bull'] else '在月線下,股數減半'}")
-    for r in picks:
-        print(f"  {r['code']} {r['name']} 收盤 {r['close']:.2f} {r['action']}|"
-              f"上車 {r['buy_low']:.2f}~{r['buy_high']:.2f} 減碼 {r['trim']:.2f} 下車 {r['stop']:.2f} "
-              f"大戶 {r['big_chg']:+.2f}% 第一筆 {r['first']} 股")
-    print(f"候選 {len(picks)} 檔,觀察 {len(watch)} 檔,籌碼資料不全 {len(unknown)} 檔")
     print(f"報告:{base}.html\n      {base}.csv")
 
 
