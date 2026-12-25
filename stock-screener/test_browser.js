@@ -89,6 +89,107 @@ async function offline(browser, tmp, errors) {
   console.log("通過 斷線與資金調整");
 }
 
+async function holdings(browser, tmp, errors) {
+  const page = await open(browser, path.join(tmp, "attack.html"), errors);
+  const today = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8")).today;
+  await page.clock.setFixedTime(new Date(today + "T12:00:00+08:00"));
+  let accept = true;
+  page.on("dialog", d => accept ? d.accept() : d.dismiss());
+  const msg = () => page.textContent("#hmsg"), lots = () => page.evaluate(() => holdings);
+  // 固定走勢:平盤 100,最後幾天照 tail
+  const prices = (code, tail) => page.evaluate(([c, t]) => {
+    const n = S.days.length; S.q[c][2] = Array(n - t.length).fill(100).concat(t); render();
+  }, [code, tail]);
+  const day = back => page.evaluate(b => S.days.at(-b), back);
+  const buy = async (code, date, price, shares = 1000, reason = "測試") => {
+    for (const [k, v] of Object.entries({code, date, price: String(price), shares: String(shares), reason})) await page.fill(`#buy [name=${k}]`, v);
+    await page.click("#buy button");
+  };
+
+  // 1. 各種狀態:[走勢, 買進日為倒數第幾天, 買進價, 預期狀態]
+  const cases = [
+    [[110, 112, 114, 116, 118], 5, 109, "續抱"],
+    [[110, 112, 114, 116, 90], 5, 109, "全部下車:跌破月線"],
+    [[110, 109, 108, 108.5], 3, 109, "全部下車:3 天沒脫離成本"],
+    [[110, 109, 108], 2, 109, "續抱"],                         // 才第 2 天
+    [[110, 112, 111, 108.5], 4, 109, "續抱"],                   // 第 3 天已脫離成本,之後跌回不算
+    [[110, 120, 121, 122, 123, 112], 6, 109, "先減碼一半:跌破 5 日線"],
+    [[110, 120, 121, 122, 123, 112], 6, 113, "續抱"],            // 沒獲利不減碼
+    [[110], 0, 110, "等買進日的收盤資料"],
+  ];
+  for (const [i, [tail, back, price, want]] of cases.entries()) {
+    const code = String(1101 + i * 4);      // 上市代號
+    await prices(code, tail);
+    await buy(code, back ? await day(back) : today, price);
+    const r = (await lots()).at(-1);
+    assert.strictEqual(r.state, want, `持股案例 ${i + 1}`);
+    assert.strictEqual(r.act, !/續抱|等/.test(want));
+  }
+  // 損益:買 109 賣 118,1000 股,另以手算公式核對
+  const first = (await lots())[0];
+  assert(Math.abs(first.gain - (118000 - 118000 * .004425 - 109000 - 109000 * .001425)) < .01);
+  assert.strictEqual(first.held, 5);
+  assert.match(await page.textContent("#hsum"), /需要動作 3 筆,共 8 筆/);
+  // 停止更新的上櫃股票不可給判斷
+  await page.evaluate(() => { S.otcDay = S.days.at(-3); render(); });
+  await buy("1104", await day(6), 100);
+  assert.match((await lots()).at(-1).state, /^股價停在 .*,不判斷$/);
+
+  // 2. 賣出:減碼預設一半,之後不再提示減碼;不可超賣
+  const id = (await lots())[5].id;
+  await page.click(`[data-sell="${id}"]`);
+  assert.strictEqual(await page.inputValue("#sell [name=shares]"), "500");
+  await page.click("#sell button");
+  let r = (await lots())[5];
+  assert.deepStrictEqual([r.n, r.state], [500, "續抱"]);
+  await page.click(`[data-sell="${id}"]`);
+  await page.fill("#sell [name=shares]", "501");
+  await page.click("#sell button");
+  assert.strictEqual((await lots())[5].n, 500, "不可超賣");
+  await page.fill("#sell [name=shares]", "500");
+  await page.fill("#sell [name=date]", "2020-01-01");
+  await page.click("#sell button");
+  assert.match(await msg(), /賣出日必須/);
+  await page.fill("#sell [name=date]", today);
+  await page.click("#sell button");
+  assert.match(await page.textContent("#hlist"), /已出清/);
+
+  // 3. 怪輸入
+  const count = (await lots()).length;
+  await buy("9999", today, 10); assert.match(await msg(), /找不到/);
+  await buy("1101", "2099-01-01", 10); assert.match(await msg(), /不能晚於今天/);
+  await buy("1101", today, 10, 10, "   "); assert.match(await msg(), /進場理由/);
+  await buy("1101", today, -5); await buy("1101", today, 10, 1.5); await buy("0050", today, 10);
+  assert.strictEqual((await lots()).length, count, "錯誤資料不可加入");
+  await buy("1101", await day(1), 1180, 10, "<img src=x onerror=window.hacked=1>");
+  assert.match(await msg(), /請確認沒有打錯/);
+  assert.strictEqual(await page.locator("#hlist img").count(), 0, "理由必須當文字顯示");
+
+  // 4. 備份、刪除、還原、保存
+  const [file] = await Promise.all([page.waitForEvent("download"), page.click("#hexp")]);
+  const backup = path.join(tmp, "backup.json"), before = await page.evaluate(() => H);
+  await file.saveAs(backup);
+  accept = false; await page.click("[data-del] >> nth=0");
+  assert.strictEqual((await lots()).length, count + 1, "取消刪除不可刪");
+  accept = true; await page.click("[data-del] >> nth=0");
+  assert.strictEqual((await lots()).length, count);
+  await page.setInputFiles("#himp", path.join(tmp, "wrong.csv"));
+  await page.waitForFunction(() => /^匯入失敗/.test(document.getElementById("hmsg").textContent));
+  assert.strictEqual((await lots()).length, count, "匯入失敗不可動到持股");
+  await page.setInputFiles("#himp", backup);
+  await page.waitForFunction(() => /^已匯入/.test(document.getElementById("hmsg").textContent));
+  await page.reload();
+  assert.deepStrictEqual(await page.evaluate(() => H), before, "重新整理後持股應保留");
+  await page.setViewportSize({width: 390, height: 800});
+  assert(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, "手機寬度下畫面超出");
+  // 儲存內容損毀:保留原文,網頁仍能開
+  await page.evaluate(() => localStorage.setItem(HKEY, "{壞"));
+  await page.reload();
+  assert.deepStrictEqual(await page.evaluate(() => [H.length, localStorage.getItem(HKEY + "-damaged")]), [0, "{壞"]);
+  await page.context().close();
+  console.log("通過 持股:狀態、損益、賣出、怪輸入、備份");
+}
+
 async function local(browser, tmp, errors) {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const server = spawn(PY, [FIX, tmp, String(port)], {stdio: "inherit"});
@@ -122,7 +223,7 @@ async function live(browser, tmp, errors) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "screener-")), errors = [];
   const browser = await chromium.launch();
   try {
-    for (const step of process.argv.includes("--live") ? [live] : [offline, local]) await step(browser, tmp, errors);
+    for (const step of process.argv.includes("--live") ? [live] : [offline, holdings, local]) await step(browser, tmp, errors);
     assert.deepStrictEqual(errors, [], "網頁有 JavaScript 錯誤");
     console.log("全部通過");
   } finally {

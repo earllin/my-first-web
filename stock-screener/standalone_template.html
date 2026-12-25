@@ -14,6 +14,14 @@ button:disabled{opacity:.5;cursor:default}
 #cap{font:inherit;width:8em;padding:6px}
 #msg{flex-basis:100%}
 .warn{border-left:4px solid #c77700;padding:4px 12px;background:#fff6e5}
+form{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:10px 0}
+form label{display:flex;flex-direction:column;font-size:14px}
+form input{font:inherit;padding:6px;width:8.5em;box-sizing:border-box}
+form input[type=date]{width:10em}
+form input[name=reason]{width:16em;max-width:100%}
+[hidden]{display:none}
+td button{padding:2px 10px;font-size:14px}
+.act{font-weight:700;color:#a32100}
 .s{overflow-x:auto}table{border-collapse:collapse;font-size:14px;white-space:nowrap}
 th,td{padding:6px 10px;border-bottom:1px solid #ccc;text-align:right;font-variant-numeric:tabular-nums}
 th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
@@ -26,6 +34,29 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 <label>總資金 <input id="cap" type="number" min="0" step="10000"></label>
 <span id="msg" role="status"></span>
 </div>
+<section id="hold">
+<h2>我的持股</h2>
+<div id="hsum"></div>
+<div id="hlist"></div>
+<form id="sell" hidden>
+<b id="sname"></b>
+<label>賣出日<input name="date" type="date" required></label>
+<label>賣出價<input name="price" type="number" min="0.01" step="0.01" required></label>
+<label>賣出股數<input name="shares" type="number" min="1" step="1" required></label>
+<button>記錄賣出</button><button type="button" id="scancel">取消</button>
+</form>
+<form id="buy">
+<label>代號<input name="code" inputmode="numeric" pattern="[1-9][0-9]{3}" title="4 位數普通股代號" required></label>
+<label>買進日<input name="date" type="date" required></label>
+<label>買進價<input name="price" type="number" min="0.01" step="0.01" required></label>
+<label>股數<input name="shares" type="number" min="1" step="1" required></label>
+<label>進場理由<input name="reason" maxlength="100" required></label>
+<button>加入持股</button>
+</form>
+<p id="hmsg" role="status"></p>
+<p><button id="hexp">匯出持股備份</button> <label class="file">匯入持股備份<input type="file" id="himp" accept=".json,application/json"></label></p>
+<p>持股只存在這個瀏覽器,不會上傳。清除瀏覽資料會消失,請定期匯出備份。</p>
+</section>
 <div id="out"></div>
 <h2>怎麼用</h2>
 <ul>
@@ -34,6 +65,8 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 <li>上櫃股票:櫃買中心不允許網頁直接讀取,所以停在內建資料的日期。</li>
 <li>大盤開關:加權指數在季線(60 日均線)下只觀察,不給買進股數;在季線上、月線下則股數減半。</li>
 <li>上車:股價在區間內才買,超過上限不追。獲利後收盤跌破 5 日線先減碼,跌破月線全部下車。</li>
+<li>我的持股:同一檔分批買就分筆加入。狀態用最近一次收盤判斷,隔天開盤才執行。持股多於一種狀況時,先看「全部下車」。</li>
+<li>損益已扣估算的手續費(買賣各 0.1425%)與證交稅(0.3%),未計券商折扣、最低手續費與股利。</li>
 <li>寫不出進場理由就不買;理由消失,或 3 天沒脫離成本,也要下車。</li>
 </ul>
 <p>候選條件:20 日均成交 5,000 萬元以上、收盤高於月線與前 20 日最高收盤、持股 50 張以下比例連 3 週下降,且 400 張以上比例高於 3 週前。回測未能證明規則會賺錢(2026 年,詳見 README),不構成投資建議。</p>
@@ -188,6 +221,136 @@ function compute() {
   return out;
 }
 
+// ---------- 持股 ----------
+const HKEY = "stock-screener-holdings-v1", FEE = .001425, TAX = .003;
+const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d));
+const isTrade = x => x && isDate(x.date) && Number.isFinite(x.price) && x.price > 0 && Number.isInteger(x.shares) && x.shares > 0;
+const left = h => h.shares - h.sold.reduce((n, x) => n + x.shares, 0);
+const isLot = h => isTrade(h) && isStock(h.code) && Number.isInteger(h.id) && typeof h.reason === "string" &&
+  Array.isArray(h.sold) && h.sold.every(isTrade) && left(h) >= 0;
+let H = [], canSaveH = true;
+try {
+  const raw = localStorage.getItem(HKEY);
+  if (raw) {
+    try { H = JSON.parse(raw); if (!Array.isArray(H) || !H.every(isLot)) throw 0; }
+    catch { H = []; localStorage.setItem(HKEY + "-damaged", raw); $("hmsg").textContent = "持股資料損毀,無法讀取。請匯入之前的持股備份。"; }
+  }
+} catch { canSaveH = false; }
+function saveH() {
+  try { localStorage.setItem(HKEY, JSON.stringify(H)); canSaveH = true; } catch { canSaveH = false; }
+}
+const profit = (h, price, n) => price * n * (1 - FEE - TAX) - h.price * n * (1 + FEE);
+// 判斷一筆持股。回傳 act 為真代表隔天開盤要動作
+function track(h) {
+  const n = left(h), out = {...h, n, name: "", close: null, trim: null, stop: null, held: null, gain: null, pct: null, act: false, state: "沒有股價資料", note: ""};
+  const q = S.q[h.code];
+  out.real = h.sold.reduce((v, x) => v + profit(h, x.price, x.shares), 0);
+  if (!q) return out;
+  out.name = q[0];
+  const end = q[1] === "O" ? S.days.indexOf(S.otcDay) + 1 : S.days.length;
+  const rows = S.days.slice(0, end).map((d, i) => [d, q[2][i]]).filter(x => x[1] != null);
+  if (!rows.length) return out;
+  const c = rows.map(x => x[1]), [last, close] = rows.at(-1), since = rows.filter(x => x[0] >= h.date);
+  out.close = close;
+  out.gain = profit(h, close, n);
+  out.pct = out.gain / (h.price * n * (1 + FEE));
+  if (c.length >= 20) { out.stop = avg(c.slice(-20)); out.trim = avg(c.slice(-5)); }
+  // 買進日早於資料起點時,持有天數只知道下限
+  const known = h.date >= S.days[0];
+  out.held = known ? since.length : null;
+  if (since.some((x, i) => i && Math.abs(x[1] / since[i - 1][1] - 1) > .105)) out.note = "持有期間有除權息/減資,成本與均線失真";
+  const third = known && since.length >= 3 ? since[2][1] : null;
+  if (last !== S.days.at(-1)) out.state = `股價停在 ${last},不判斷`;
+  else if (!since.length) out.state = "等買進日的收盤資料";
+  else if (out.stop === null) out.state = "資料不足 20 天,不判斷";
+  else if (close < out.stop) { out.act = true; out.state = "全部下車:跌破月線"; }
+  else if (third !== null && third <= h.price && close <= h.price) { out.act = true; out.state = "全部下車:3 天沒脫離成本"; }
+  else if (close > h.price && close < out.trim && !h.sold.length) { out.act = true; out.state = "先減碼一半:跌破 5 日線"; }
+  else out.state = "續抱";
+  return out;
+}
+const say = text => { $("hmsg").textContent = text; };
+const money = x => (x > 0 ? "+" : "") + Math.round(x).toLocaleString("en-US");
+const today8 = () => new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);
+function renderHold() {
+  const rows = window.holdings = H.map(track), open = rows.filter(r => r.n), closed = rows.filter(r => !r.n);
+  open.sort((a, b) => b.act - a.act);
+  const f = x => x === null ? "-" : x.toFixed(2);
+  const list = (head, body) => `<div class="s"><table><tr>${head.map(x => `<th>${x}</th>`).join("")}</tr>${body.join("")}</table></div>`;
+  let h = canSaveH ? "" : '<p class="warn">這個瀏覽器不允許儲存,關閉網頁後持股會消失,請先匯出備份。</p>';
+  if (open.length) {
+    const priced = open.filter(r => r.close !== null), sum = k => rows.reduce((n, r) => n + (r[k] || 0), 0);
+    const value = priced.reduce((n, r) => n + r.close * r.n, 0);
+    h += `<p>需要動作 <b>${open.filter(r => r.act).length}</b> 筆,共 ${open.length} 筆。市值 ${Math.round(value).toLocaleString("en-US")},占總資金 ${(value / (S.capital ?? 1e6) * 100).toFixed(0)}%。未實現損益 ${money(open.reduce((n, r) => n + (r.gain || 0), 0))},已實現損益 ${money(sum("real"))}。</p>`;
+  } else if (!rows.length) h += "<p>還沒有持股。買進後在下面加入,就會每天告訴你續抱、減碼或下車。</p>";
+  $("hsum").innerHTML = h;
+  h = "";
+  if (open.length) h += list(["代號", "名稱", "狀態", "收盤", "買進價", "剩餘股數", "損益", "損益%", "減碼線(5日)", "下車線(月線)", "持有交易日", "買進日", "進場理由", "備註", "操作"],
+    open.map(r => `<tr><td>${r.code}</td><td>${esc(r.name)}</td><td class="${r.act ? "act" : ""}">${esc(r.state)}</td><td>${f(r.close)}</td><td>${f(r.price)}</td><td>${r.n.toLocaleString("en-US")}</td><td>${r.gain === null ? "-" : money(r.gain)}</td><td>${r.pct === null ? "-" : sg(r.pct * 100) + "%"}</td><td>${f(r.trim)}</td><td>${f(r.stop)}</td><td>${r.held ?? "超過資料範圍"}</td><td>${r.date}</td><td>${esc(r.reason)}</td><td>${r.note}</td><td><button data-sell="${r.id}">賣出</button> <button data-del="${r.id}">刪除</button></td></tr>`));
+  if (closed.length) h += "<h3>已出清</h3>" + list(["代號", "名稱", "買進日", "買進價", "最後賣出日", "已實現損益", "進場理由", "操作"],
+    closed.map(r => `<tr><td>${r.code}</td><td>${esc(r.name)}</td><td>${r.date}</td><td>${f(r.price)}</td><td>${r.sold.map(x => x.date).sort().at(-1)}</td><td>${money(r.real)}</td><td>${esc(r.reason)}</td><td><button data-del="${r.id}">刪除</button></td></tr>`));
+  $("hlist").innerHTML = h;
+}
+const fields = form => { const d = Object.fromEntries(new FormData(form)); return {...d, price: +d.price, shares: +d.shares}; };
+let selling = null;
+function closeSell() { selling = null; $("sell").hidden = true; }
+$("buy").onsubmit = e => {
+  e.preventDefault();
+  const d = fields(e.target), code = d.code.trim(), reason = d.reason.trim(), q = S.q[code];
+  if (!q) return say(`找不到 ${code},只支援上市與上櫃普通股。`);
+  if (d.date > today8()) return say("買進日不能晚於今天。");
+  if (!reason) return say("請寫進場理由。寫不出理由就不該買。");
+  const lot = {id: H.reduce((n, h) => Math.max(n, h.id), 0) + 1, code, date: d.date, price: d.price, shares: d.shares, reason, sold: []};
+  if (!isLot(lot)) return say("資料不正確,請檢查價格與股數。");
+  H.push(lot); saveH(); renderHold();
+  const ref = q[2][S.days.indexOf(d.date)];
+  say(`已加入 ${code} ${q[0]}。` + (ref && Math.abs(d.price / ref - 1) > .2 ? `買進價與當天收盤 ${ref} 相差超過 20%,請確認沒有打錯。` : ""));
+  e.target.reset();
+};
+$("hlist").onclick = e => {
+  const id = +(e.target.dataset.sell || e.target.dataset.del), h = H.find(x => x.id === id);
+  if (!h) return;
+  if (e.target.dataset.del) {
+    if (!confirm(`刪除 ${h.code} 這筆紀錄?損益也會一起移除。若是賣掉,請改按「賣出」。`)) return;
+    H = H.filter(x => x !== h); closeSell(); saveH(); renderHold();
+    return say(`已刪除 ${h.code}。`);
+  }
+  const r = track(h), form = $("sell").elements;
+  selling = h;
+  $("sname").textContent = `賣出 ${h.code} ${r.name}`;
+  form.date.value = today8(); form.price.value = r.close ?? "";
+  form.shares.max = r.n; form.shares.value = r.state.startsWith("先減碼") ? Math.ceil(r.n / 2) : r.n;
+  $("sell").hidden = false; form.price.focus();
+};
+$("scancel").onclick = closeSell;
+$("sell").onsubmit = e => {
+  e.preventDefault();
+  const {date, price, shares} = fields(e.target), x = {date, price, shares};
+  if (!selling) return;
+  if (!isTrade(x) || shares > left(selling)) return say("賣出價或股數不正確。");
+  if (date < selling.date || date > today8()) return say("賣出日必須在買進日與今天之間。");
+  selling.sold.push(x);
+  say(`已記錄賣出 ${selling.code} ${shares} 股,損益 ${money(profit(selling, price, shares))}。`);
+  closeSell(); saveH(); renderHold();
+};
+$("hexp").onclick = () => {
+  const a = document.createElement("a"), url = URL.createObjectURL(new Blob([JSON.stringify(H, null, 1)], {type: "application/json"}));
+  a.href = url; a.download = `持股備份-${today8()}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+};
+$("himp").onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const list = JSON.parse(await file.text());
+    if (!Array.isArray(list) || !list.every(isLot) || new Set(list.map(h => h.id)).size !== list.length) throw 0;
+    if (!H.length || confirm(`用備份的 ${list.length} 筆取代目前的 ${H.length} 筆?`)) {
+      H = list; closeSell(); saveH(); renderHold(); say(`已匯入 ${list.length} 筆持股。`);
+    }
+  } catch { say("匯入失敗:這不是持股備份檔。"); }
+  e.target.value = "";
+};
+
 // ---------- 畫面 ----------
 const f2 = x => x.toFixed(2), sg = x => (x >= 0 ? "+" : "") + x.toFixed(2);
 const COLS = [["代號", r => r.code], ["名稱", r => r.name], ["收盤", r => f2(r.close)], ["狀態", r => r.action],
@@ -219,6 +382,7 @@ function render() {
   if (stale) h += `<h2>上櫃候選:股價停在 ${S.otcDay},請自行查最新價</h2>` + table(r.picks.filter(x => x.otc));
   h += `<h2>觀察:籌碼符合、尚未突破(${now(r.watch).length})</h2><p>只涵蓋已有 4 週籌碼資料的股票;每週匯入,4 週後涵蓋全市場。</p>` + table(now(r.watch));
   $("out").innerHTML = h;
+  renderHold();
 }
 $("cap").value = S.capital ?? 1e6;
 $("cap").oninput = e => { const v = +e.target.value; if (v > 0) { S.capital = v; save(); render(); } };

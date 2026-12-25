@@ -16,7 +16,7 @@ node test_browser.js
 
 Windows 用 `python`。`test_browser.js` 需要 playwright;沒有就 `npm install playwright` 並 `npx playwright install chromium`,不要把 `node_modules` 提交進去。
 
-瀏覽器測試會比對 HTML 版與 Python 版的每一檔價格、股數與狀態,並操作更新、匯入、斷線、重新整理與手機寬度。規則同時寫在 `screener.py` 與 `standalone_template.html`,改一邊就要改另一邊。
+瀏覽器測試會比對 HTML 版與 Python 版的每一檔價格、股數與狀態,並操作更新、匯入、斷線、持股追蹤、重新整理與手機寬度。規則同時寫在 `screener.py` 與 `standalone_template.html`,改一邊就要改另一邊。
 
 ## 2. 依修改內容加做
 
