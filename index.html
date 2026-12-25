@@ -1,2 +1,37 @@
-index.html
-<h1>Hello World</h1>
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蒼嵐戰紀</title>
+<meta name="claude:search" content="蒼嵐戰紀是一款原創的回合制戰國策略網頁遊戲。玩家選擇勢力，經營城池、招募武將，在六角格地圖上出征、攻城、施展戰法與計略，直到統一天下。類型接近歷史模擬戰略遊戲。">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <h1>蒼嵐戰紀</h1>
+  <div id="status"></div>
+  <nav>
+    <button id="btn-officers">武將</button>
+    <button id="btn-help">說明</button>
+    <button id="btn-new">新遊戲</button>
+    <button id="btn-end" class="primary">結束本月</button>
+  </nav>
+</header>
+<main>
+  <div id="mapwrap"><canvas id="map" aria-label="戰略地圖"></canvas>
+    <div id="zoom"><button data-z="1.25" aria-label="放大">＋</button><button data-z="0.8" aria-label="縮小">－</button></div>
+    <div id="hint"></div>
+  </div>
+  <aside>
+    <section id="panel"></section>
+    <section id="log"></section>
+  </aside>
+</main>
+<div id="modal" hidden><div id="dialog" role="dialog" aria-modal="true"></div></div>
+<script src="js/data.js"></script>
+<script src="js/core.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
