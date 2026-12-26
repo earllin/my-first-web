@@ -23,8 +23,6 @@ const CHARS = {
     look: { skin: '#edc09a', hair: '#24242e', hat: 'plume', hatC: '#e6ecec', body: '#c9d4d6', trim: '#4f97b8', cape: '#3f7fa6', wp: 'spear' } },
   zhangfei: { n: '張飛', t: '燕人猛將', hp: 1.25, str: 1.4, int: .6, agi: 1.05, sk: [['daze', 1], ['rally', 11]],
     look: { skin: '#b06a42', hair: '#1a161c', hat: 'band', hatC: '#7a2f38', body: '#33303c', trim: '#c9a13a', cape: '#5c2230', wp: 'spear', beard: 'full' } },
-  guanyu: { n: '關羽', t: '漢水援軍', hp: 1.2, str: 1.45, int: 1.0, agi: 1.1, sk: [['flood', 1], ['rally', 1]],
-    look: { skin: '#b8503a', hair: '#1a161c', hat: 'cloth', hatC: '#3f7a4a', body: '#2f6a42', trim: '#d8b45c', cape: '#24503a', wp: 'blade', beard: 'long' } },
   huangzhong: { n: '黃忠', t: '老當益壯', hp: 1.0, str: 1.42, int: .75, agi: .85, sk: [['rally', 1], ['blaze', 16]],
     look: { skin: '#d59d6c', hair: '#e4e0d4', hat: 'helm', hatC: '#c08a2e', body: '#a8641f', trim: '#f0d080', cape: '#7d3a1c', wp: 'bow', beard: 'long' } },
   weiyan: { n: '魏延', t: '義陽猛士', hp: 1.2, str: 1.34, int: .62, agi: 1.02, sk: [['daze', 10], ['wall', 12]],
@@ -176,43 +174,4 @@ const BOSS_TEXT = {
   wulin: { pre: [['曹操', '東南風……隆冬時節，竟有東南風。'], ['小蝦皮', '江邊的漁夫都知道，冬至前後會颳這陣風。丞相沒有問過他們。'], ['曹操', '好一個小驛卒！我橫槊江上，號稱八十萬眾，倒讓你給上了一課。'], ['曹操', '但我還沒有輸。來吧！']],
     post: [['曹操', '哈哈哈！勝敗乃兵家常事。天下，還長得很！'], ['曹操', '往華容道，撤！']] },
 };
-// ---------- 戰棋 ----------
-// 兵種：mv 移動力、rg 射程、beats 剋制對象；名稱依 10 / 18 級升階
-const CLASSES = {
-  inf: { n: ['輕步兵', '重步兵', '近衛軍'], mv: 4, rg: 1, beats: 'cav' },
-  cav: { n: ['輕騎兵', '重騎兵', '突騎'], mv: 6, rg: 1, beats: 'arc' },
-  arc: { n: ['弓兵', '弩兵', '連弩兵'], mv: 4, rg: 2, beats: 'inf' },
-  str: { n: ['策士', '軍師', '謀主'], mv: 4, rg: 1, beats: '' },
-  nav: { n: ['水軍', '樓船兵', '錦帆軍'], mv: 5, rg: 1, beats: 'cav' },
-};
-const CLASS_OF = { qinghe: 'inf', liaohua: 'inf', yueying: 'str', xiahoulan: 'inf', zhaoyun: 'cav', zhangfei: 'cav', guanyu: 'cav', huangzhong: 'arc', weiyan: 'inf', pangtong: 'str', ganning: 'nav',
-  soldier: 'inf', archer: 'arc', rider: 'cav', shield: 'inf', mage: 'str', navy: 'nav', guard: 'inf', bandit: 'inf', b_xiahoudun: 'cav', b_xiahoulan: 'inf', b_caochun: 'cav', b_wenpin: 'inf', b_caimao: 'nav', b_caocao: 'cav' };
-// 地形：c 移動消耗（騎兵用 h），d 減傷，burn 可燃
-const TERRAIN = {
-  '.': { n: '平地', c: 1, d: 0 }, _: { n: '道路', c: 1, d: 0 }, ',': { n: '枯草', c: 1, d: .05, burn: 1 }, T: { n: '樹林', c: 2, h: 3, d: .2, burn: .5 }, '^': { n: '山地', c: 3, h: 99, d: .3 },
-  '=': { n: '木橋', c: 1, d: 0 }, d: { n: '船板', c: 1, d: .05, burn: 1 }, v: { n: '村舍', c: 1, d: .2, heal: .15 }, '~': { n: '水面', c: 99, d: 0 }, '#': { n: '寨牆', c: 99, d: 0 }, x: { n: '焦土', c: 1, d: 0 },
-};
-// plans：軍議選項 [文字, 效果, 說明]。效果 fire 開場起火、def 堅守、move 疾行、daze 敵軍混亂、sp 策力
-const TAC = {
-  l1: { turns: 20, goal: '擊破夏侯惇', tip: '枯草會延燒。引敵軍踏進枯草，再用火攻！',
-    map: ['^^^^TTT^^^^^T^^^', '^^TT,,,,,,T..^^^', '^T,,,,T,,,,...^^', '^..,,,,,,T,...T^', 'T.._______....._', '...T,,,,,______.', 'T..,,,,T,,,,..T.', '^T.,,,,,,,T...^^', '^^T..,,T,,,..T^^', '^^^TT.....TT^^^^', '^^^^^TTT^^^^^^^^'],
-    us: [[2, 5], [1, 4], [1, 5], [2, 6], [1, 6], [2, 4], [0, 5]], foes: [['b_xiahoudun', 13, 4], ['b_xiahoulan', 13, 6], ['soldier', 11, 4], ['soldier', 11, 5], ['archer', 12, 3], ['rider', 12, 6]],
-    who: '諸葛亮', ask: '敵軍已進入博望坡。這一仗，你想怎麼打？', plans: [['先放一把火', 'fire', '草叢深處火舌竄起，敵軍前隊大亂！'], ['佯敗誘敵，伏兵堅守', 'def', '全軍伏在林邊，結陣以待。'], ['趁敵未穩，快速突擊', 'move', '全軍輕裝疾行，搶佔先機！']] },
-  l2: { turns: 16, goal: '在村舍尋得阿斗，再護送小蝦皮過橋；或擊破曹純', tip: '走到左邊的村舍尋找阿斗，再讓小蝦皮抵達最右端。', find: [3, 3], exit: [15, 5],
-    map: ['^^TT^^^TT^^~~TT^', '^T....T....~~..^', '^..T.......~~..T', '^..v..TT...~~...', 'T.......T..~~...', '...________==__.', 'T..T..,,...~~...', '^.....,,,T.~~..T', '^T..T..,...~~.T^', '^^....T....~~TT^', '^^^TT^^^TT^~~^^^'],
-    us: [[9, 5], [8, 5], [9, 4], [9, 6], [8, 6], [10, 5], [10, 4]], foes: [['b_caochun', 1, 5], ['rider', 3, 5], ['rider', 2, 7], ['soldier', 4, 2], ['soldier', 5, 6], ['archer', 2, 4], ['archer', 3, 8]],
-    who: '趙雲', ask: '虎豹騎轉眼就到。我們怎麼進去？', plans: [['馬尾綁樹枝，揚塵作疑兵', 'daze', '塵土漫天，敵軍以為大軍埋伏，遲疑不前！'], ['單騎直入，速戰速決', 'move', '馬蹄如雷，眾人直奔村舍！'], ['結陣護民，穩步推進', 'def', '盾牌相連，百姓躲在陣後。']] },
-  l3: { turns: 18, goal: '擊破文聘（第四回合關羽來援）', tip: '寨門只有一處。守到第四回合，關羽就會從水路抵達。', ally: [4, 'guanyu', 8, 8],
-    map: ['^^TTT^^^TTT^^^^^', '^T.....T......T^', '^....T.....#####', 'T..........#...#', '...T..______...#', 'T.,,.......#...#', '^.,,,..T...#####', '......,,........', '..==....==......', '~~==~~~~==~~~~~~', '~~~~~~~~~~~~~~~~'],
-    us: [[2, 7], [1, 7], [3, 7], [2, 8], [3, 8], [1, 8], [0, 7]], foes: [['b_wenpin', 13, 4], ['shield', 11, 4], ['shield', 9, 4], ['archer', 12, 3], ['archer', 12, 5], ['mage', 13, 3], ['soldier', 9, 6], ['soldier', 8, 2]],
-    who: '廖化', ask: '渡口的寨門守得很緊。先做什麼？', plans: [['固守碼頭，等關羽到來', 'def', '全軍背水結陣，靜候江上帆影。'], ['射書勸降，動搖軍心', 'daze', '寨中議論紛紛，守軍士氣動搖！'], ['清點物資，備足策略', 'sp', '月英重整機關，策力大增。']] },
-  l4: { turns: 22, goal: '擊破蔡瑁', tip: '船板也會燃燒。敵方水軍能在水面上行動。',
-    map: ['~~~~~~~~~~~~~~~~', '~~ddd~~~~ddddd~~', '~~ddd~~~~ddddd~~', '~~~d~~dd~~~d~~~~', '..~d==dd====d~~~', '...d~~dd~~~~d~~~', '..dd==dd==dddd~~', '....~~~d~~dddd~~', 'T...====d==dddd~', '^T..~~~~~~~dd~~~', '^^TT~~~~~~~~~~~~'],
-    us: [[2, 6], [1, 6], [1, 5], [2, 7], [1, 7], [2, 8], [3, 7]], foes: [['b_caimao', 11, 1], ['navy', 10, 2], ['navy', 12, 6], ['navy', 11, 7], ['archer', 12, 2], ['archer', 13, 7], ['shield', 7, 4], ['mage', 12, 7]],
-    who: '魯肅', ask: '曹軍水寨就在眼前，從何處下手？', plans: [['小船夜渡，先燒前船', 'fire', '夜色中一點火星，前船已陷入火海！'], ['擂鼓佯攻，擾亂敵陣', 'daze', '鼓聲四起，敵軍不知主力何在！'], ['順流而下，一鼓作氣', 'move', '江水送船，全軍疾進！']] },
-  wulin: { turns: 24, goal: '擊破曹操', tip: '第三回合起颳東南風，火勢會朝左上方猛烈延燒。', wind: 3,
-    map: ['~~~~~~~~~^^^^^^^', '~~dddd~~~..####^', '~~dddd===..#..#^', '~~~dd~~~d..#..#^', '..=dd====......^', '..=dd~~dd..T...^', '..~ddd=dd...T..^', '...~dd~dd==...T^', '....===dd~~..T^^', '^T..~~~~~~~~.^^^', '^^TT~~~~~~~~~^^^'],
-    us: [[1, 7], [2, 7], [1, 6], [2, 8], [1, 5], [3, 8], [0, 6]], foes: [['b_caocao', 12, 2], ['guard', 12, 4], ['guard', 13, 3], ['guard', 8, 6], ['navy', 4, 4], ['navy', 4, 2], ['archer', 7, 5], ['archer', 10, 3], ['mage', 11, 5], ['rider', 12, 7]],
-    who: '諸葛亮', ask: '黃蓋的船已出發。最後一計，由你決定。', plans: [['火船先行，焚其連環', 'fire', '火船撞上連環船，烈焰沖天！'], ['虛張旗幟，疑兵四起', 'daze', '兩岸旌旗無數，曹軍進退失據！'], ['備足火油與箭矢', 'sp', '各隊備齊物資，策力大增。']] },
-};
-if (typeof module !== 'undefined') module.exports = { FORMS, FORM_KEYS, CHARS, SKILLS, WEAPONS, ARMORS, ITEMS, FOES, ZONES, TOWNS, LAMPS, bossTeam, BOSS_TEXT, T, CLASSES, CLASS_OF, TERRAIN, TAC };
+if (typeof module !== 'undefined') module.exports = { FORMS, FORM_KEYS, CHARS, SKILLS, WEAPONS, ARMORS, ITEMS, FOES, ZONES, TOWNS, LAMPS, bossTeam, BOSS_TEXT, T };

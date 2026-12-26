@@ -122,7 +122,7 @@ async function lightLamp(k) {
   G.flags[k] = 1; if (k === 'wulin') return ending(); Snd.fx('level'); shake = 6; await sleep(500); await say('', { l1: '博望坡大捷！枯草遇火，曹軍前鋒潰散三十里。', l2: '長坂坡一役，趙雲救回幼主，張飛喝退追兵。百姓的隊伍，終於過了河。', l3: '漢津口奪下了！關羽的船隊靠岸，接走一批又一批的軍民。', l4: '三江口水戰告捷！曹操痛失熟習水戰的將領，北軍更加依賴連環船了。' }[k]); if (BOSS_TEXT[k].join) await join(BOSS_TEXT[k].join); rest(); await chain();
   await say('', { l1: '然而曹操親率大軍南下，荊州牧劉琮不戰而降。劉備帶著百姓南撤，南邊的關口已開，趕往當陽！', l2: '東邊的長橋可以通行了。往漢津去，與關羽的水軍會合！', l3: '北面的關隘已經放行。諸葛亮先到了夏口，正與江東使者商議結盟！', l4: '決戰的時刻到了。通往赤壁的橋，就在夏口的西方！' }[k]); const [x, y] = getMap('world').poi[k]; await travel('world', x, y, 'down');
 }
-async function bossFight(k, foes) { for (const [w, t] of BOSS_TEXT[k].pre) await say(w, t); const ok = TAC[k] ? await tacBattle(k) : await battle(foes, true); if (ok) { G.flags[k === 'mid' ? 'mid' : 'x'] = 1; for (const [w, t] of BOSS_TEXT[k].post) await say(w, t); } return ok; }
+async function bossFight(k, foes) { for (const [w, t] of BOSS_TEXT[k].pre) await say(w, t); const ok = await battle(foes, true); if (ok) { G.flags[k === 'mid' ? 'mid' : 'x'] = 1; for (const [w, t] of BOSS_TEXT[k].post) await say(w, t); } return ok; }
 
 const EV = {
   async zhuge() {
@@ -177,7 +177,7 @@ async function menu() {
   }
   close(w);
 }
-async function officers() { const all = [...G.party, ...G.bench]; await choose(all.map(p => ({ t: CHARS[p.id].n })), { x: 4, y: 4, w: 86, title: '武將', side: (_, i) => { const p = all[i], c = CHARS[p.id], u = R.hero(p, G.lv); panel(92, 4, 160, 180); rect(99, 10, 50, 50, C.edge2); cx.drawImage(Art.portrait(c.look), 100, 11); text(c.n, 156, 11, C.hot); text(c.t, 156, 27, C.dim); text(CLASSES[CLASS_OF[p.id]].n[G.lv >= 18 ? 2 : G.lv >= 10 ? 1 : 0], 246, 44, C.edge, 'right'); text('' + p.tp, 156, 44); [['武力', u.str], ['智力', u.int], ['敏捷', u.agi], ['攻擊', u.atk], ['防禦', u.def]].forEach(([a, b], j) => { const x = 101 + (j % 2) * 76, y = 66 + (j >> 1) * 15; text(a, x, y, C.dim); text(Math.round(b) + '', x + 62, y, C.txt, 'right'); }); c.sk.slice(0, 5).forEach(([k, l], j) => { const y = 113 + (j >> 1) * 15 * 1, x = 101 + (j % 2) * 76; const ok = l <= G.lv; text(SKILLS[k].n, x, y, ok ? C.good : C.dim); if (!ok) text(l + '級', x + 66, y, C.dim, 'right'); }); text(WEAPONS[p.w].n + '　' + ARMORS[p.a].n, 101, 165, C.edge); } }); }
+async function officers() { const all = [...G.party, ...G.bench]; await choose(all.map(p => ({ t: CHARS[p.id].n })), { x: 4, y: 4, w: 86, title: '武將', side: (_, i) => { const p = all[i], c = CHARS[p.id], u = R.hero(p, G.lv); panel(92, 4, 160, 180); rect(99, 10, 50, 50, C.edge2); cx.drawImage(Art.portrait(c.look), 100, 11); text(c.n, 156, 11, C.hot); text(c.t, 156, 27, C.dim); text('兵 ' + p.tp, 156, 44); [['武力', u.str], ['智力', u.int], ['敏捷', u.agi], ['攻擊', u.atk], ['防禦', u.def]].forEach(([a, b], j) => { const x = 101 + (j % 2) * 76, y = 66 + (j >> 1) * 15; text(a, x, y, C.dim); text(Math.round(b) + '', x + 62, y, C.txt, 'right'); }); c.sk.slice(0, 5).forEach(([k, l], j) => { const y = 113 + (j >> 1) * 15 * 1, x = 101 + (j % 2) * 76; const ok = l <= G.lv; text(SKILLS[k].n, x, y, ok ? C.good : C.dim); if (!ok) text(l + '級', x + 66, y, C.dim, 'right'); }); text(WEAPONS[p.w].n + '　' + ARMORS[p.a].n, 101, 165, C.edge); } }); }
 const pick = async t => choose(G.party.map(p => ({ t: CHARS[p.id].n, r: p.tp + '/' + maxTp(p) })), { x: 60, y: 60, w: 180, title: t });
 async function bag() {
   for (;;) { const ks = Object.keys(G.items).filter(k => G.items[k] > 0); if (!ks.length) { await notice('行囊空空如也。'); return; }
@@ -289,7 +289,7 @@ async function battle(foes, boss) {
   Snd.play(M.song); await fadeTo(0); return win;
 }
 async function levelUp() {
-while (G.xp >= R.need(G.lv)) { const old = [...G.party, ...G.bench].map(maxTp); G.xp -= R.need(G.lv); G.lv++; [...G.party, ...G.bench].forEach((p, i) => { p.tp += maxTp(p) - old[i]; }); G.sp = Math.min(R.maxSp(G.lv), G.sp + 6); Snd.fx('level'); const learn = [...G.party, ...G.bench].flatMap(p => CHARS[p.id].sk.filter(s => s[1] === G.lv).map(s => `${CHARS[p.id].n}領悟「${SKILLS[s[0]].n}」！`)); await notice([`全軍升到 ${G.lv} 級！兵力上限提高`, ...(G.lv === 10 || G.lv === 18 ? ['各隊兵種升階，戰力大增！'] : []), ...learn].join('\n')); }
+while (G.xp >= R.need(G.lv)) { const old = [...G.party, ...G.bench].map(maxTp); G.xp -= R.need(G.lv); G.lv++; [...G.party, ...G.bench].forEach((p, i) => { p.tp += maxTp(p) - old[i]; }); G.sp = Math.min(R.maxSp(G.lv), G.sp + 6); Snd.fx('level'); const learn = [...G.party, ...G.bench].flatMap(p => CHARS[p.id].sk.filter(s => s[1] === G.lv).map(s => `${CHARS[p.id].n}領悟「${SKILLS[s[0]].n}」！`)); await notice([`全軍升到 ${G.lv} 級！兵力上限提高`, ...learn].join('\n')); }
 }
 async function defeat() {
   { G.gold = G.gold >> 1; for (const p of G.party) p.tp = Math.round(maxTp(p) * .6); enter(G.last, null, null, 'up'); save(); await fadeTo(0); await say('', `一行人退回${TOWNS[G.last].n}重整旗鼓，途中失去了一半的金錢。`); return false; }
@@ -347,7 +347,7 @@ function frame(now) {
   requestAnimationFrame(frame); acc = Math.min(acc + now - last, 100); last = now; if (acc < 1000 / 60 - 1) return; let n = 0; while (acc >= 1000 / 60 - 1 && n++ < 6) { acc -= 1000 / 60; tick++; moveField(); } if (acc < 0) acc = 0;
   cx.setTransform(S, 0, 0, S, 0, 0); cx.imageSmoothingEnabled = false;
   if (scene !== 'field') cx.translate(OX, 0);
-  if (scene === 'title') drawTitle(); else if (scene === 'field') { cx.save(); if (shake > 0) { cx.translate(shake % 2 ? 1 : -1, 0); shake -= .25; } drawField(); cx.restore(); cx.translate(OX, 0); } else if (scene === 'battle') drawBattle(); else if (scene === 'tac') drawTac(); else if (scene === 'end') drawEnd(); else if (scene === 'intro') { river(); fleet(.25); } else rect(-OX, 0, FW, VH, INK);
+  if (scene === 'title') drawTitle(); else if (scene === 'field') { cx.save(); if (shake > 0) { cx.translate(shake % 2 ? 1 : -1, 0); shake -= .25; } drawField(); cx.restore(); cx.translate(OX, 0); } else if (scene === 'battle') drawBattle(); else if (scene === 'end') drawEnd(); else if (scene === 'intro') { river(); fleet(.25); } else rect(-OX, 0, FW, VH, INK);
   for (const w of wins) w.draw(); drawToast(); if (fade > 0) { cx.fillStyle = `rgba(20,12,22,${fade})`; cx.fillRect(-OX, 0, FW, VH); }
 }
 

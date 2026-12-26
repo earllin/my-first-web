@@ -1,4 +1,4 @@
-// node retro/test/check.js：檢查地圖連通性，並以自動戰鬥模擬一般遇敵的難度（五場決戰見 tactics.js）
+// node retro/test/check.js：檢查地圖連通性，並以自動戰鬥模擬一般遇敵與決戰的難度
 Object.assign(globalThis, require('../js/data.js'), require('../js/maps.js')); const R = require('../js/rules.js'); globalThis.R = R;
 const assert = require('assert');
 function reach(m, s, open = new Set()) {
@@ -45,4 +45,4 @@ for (let i = 0; i < N; i++) {
     run(d, n2); rest(p); s.lv += p.lv; s.gold += p.gold; const B = LAMPS[l]; let win, t; [win, t] = fight(p, bossTeam(B), 1); s.boss += win; s.turns += t; rest(p);
   });
 }
-for (const l in stat) { const s = stat[l]; console.log(LAMPS[l].n, '決戰前等級', (s.lv / N).toFixed(1), '小戰敗率', (100 * s.die / s.fights).toFixed(1) + '%', '累計金', s.gold / N | 0); }
+for (const l in stat) { const s = stat[l]; console.log(LAMPS[l].n, '決戰前等級', (s.lv / N).toFixed(1), '小戰敗率', (100 * s.die / s.fights).toFixed(1) + '%', '首領勝率', (100 * s.boss / N).toFixed(0) + '%', '回合', (s.turns / N).toFixed(1), '累計金', s.gold / N | 0); }
