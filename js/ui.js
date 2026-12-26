@@ -158,9 +158,9 @@
     const key = [v.x.toFixed(1), v.z.toFixed(1), v.dist.toFixed(0), S.turn, S.cities.map(c => c.f).join(), S.units.map(u => u.f + u.q + u.r).join()].join('|'); if (key === miniOf) return; miniOf = key;
     if (!miniBase) { miniBase = document.createElement('canvas'); miniBase.width = mini.width; miniBase.height = mini.height; const g = miniBase.getContext('2d'); g.beginPath(); window.GeoData.coast.forEach(p => p.forEach(([x, z], i) => g[i ? 'lineTo' : 'moveTo'](X(x), Z(z)))); g.fillStyle = '#7f9a5b'; g.fill(); S.map.forEach((row, r) => [...row].forEach((t, q) => { if (t !== 'm') return; const [x, z] = V.spot(q, r); g.fillStyle = '#4b6b45'; g.beginPath(); g.arc(X(x), Z(z), k * 0.95, 0, 7); g.fill(); })); }
     mc.clearRect(0, 0, mini.width, mini.height); mc.drawImage(miniBase, 0, 0);
-    S.cities.forEach(c => { const [x, z] = V.spot(c.q, c.r); mc.fillStyle = '#17110d'; mc.fillRect(X(x) - 9, Z(z) - 9, 18, 18); mc.fillStyle = color(c.f); mc.fillRect(X(x) - 7, Z(z) - 7, 14, 14); });
+    S.cities.forEach(c => { const [x, z] = V.spot(c.q, c.r); mc.fillStyle = '#241a16'; mc.fillRect(X(x) - 9, Z(z) - 9, 18, 18); mc.fillStyle = color(c.f); mc.fillRect(X(x) - 7, Z(z) - 7, 14, 14); });
     S.units.forEach(u => { const [x, z] = V.spot(u.q, u.r); mc.fillStyle = color(u.f); mc.strokeStyle = '#fff'; mc.lineWidth = 1.5; mc.beginPath(); mc.arc(X(x), Z(z), 5, 0, 7); mc.fill(); mc.stroke(); });
-    const h = v.dist * 0.72, w = Math.min(h * innerWidth / innerHeight, 40); mc.strokeStyle = '#ffe08a'; mc.lineWidth = 2.5; mc.strokeRect(X(v.x - w / 2), Z(v.z - h / 2), w * k, h * k);
+    const h = v.dist * 0.72, w = Math.min(h * innerWidth / innerHeight, 40); mc.strokeStyle = '#ee4a34'; mc.lineWidth = 2.5; mc.strokeRect(X(v.x - w / 2), Z(v.z - h / 2), w * k, h * k);
   }
   const miniGo = e => { const b = mini.getBoundingClientRect(), v = V.view(), k = Math.min(mini.width / (v.W + 1), mini.height / (v.DEP + 1)), f = mini.width / b.width; V.goto(((e.clientX - b.left) * f - 3) / k, ((e.clientY - b.top) * f - 3) / k); };
   mini.addEventListener('pointerdown', e => { mini.setPointerCapture(e.pointerId); miniGo(e); });

@@ -49,8 +49,7 @@
   const mix = (hex, k) => '#' + [1, 3, 5].map(i => { const v = parseInt(hex.slice(i, i + 2), 16); return Math.round(k > 0 ? v + (255 - v) * k : v * (1 + k)).toString(16).padStart(2, '0'); }).join('');
   const p = (d, fill, extra) => `<path d="${d}" fill="${fill}" ${extra || ''}/>`;
   const l = (d, col, w, extra) => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra || ''}/>`;
-  const GOLD = '#d9b258', INK = '#1a1213', STEEL = '#6d7480';
-  const FACE = { lord: [25, 23, 81], oval: [23.5, 19, 77], long: [22, 17.5, 82], square: [25, 24, 78], broad: [28, 27, 79], round: [27, 25, 76], slim: [21.5, 15.5, 78.5], heart: [22.5, 14, 76] };
+  const GOLD = '#ffcf4a', INK = '#241a16', STEEL = '#aebccb';
 
   // 身後的兵器與器物
   const PETALS = (a, col) => a.map(([x, y], i) => p('M0 -4Q4 -1 0 4Q-4 -1 0 -4Z', col, `transform="translate(${x} ${y}) rotate(${i * 53})" stroke="#fff" stroke-width=".3"`)).join('');
@@ -291,64 +290,44 @@
     bristle: h => p('M25 50Q28 66 38 66Q50 60 62 66Q72 66 75 50L88 54L78 60L90 66L78 68L87 78L74 76L80 88L67 82L68 95L58 87L55 99L50 88L45 99L42 87L32 95L33 82L20 88L26 76L13 78L22 68L10 66L22 60L12 54ZM41 69Q50 77 59 69Q50 66 41 69Z', h, 'fill-rule="evenodd"'),
     white: h => p('M27 56Q30 68 39 66Q50 62 61 66Q70 68 73 56Q77 80 62 98Q56 107 50 110Q44 107 38 98Q23 80 27 56ZM43 69.500Q50 73 57 69.500Q50 67.500 43 69.500Z', h, 'fill-rule="evenodd"') + l('M36 76Q38 92 46 104M44 79Q46 94 50 106M56 79Q54 94 50 106M64 76Q62 92 54 104', '#a29c90', .8),
   };
-  function eyes(o, skin, h) {
-    let s = ''; const dark = mix(skin, -.5);
-    // [寬, 上緣, 下緣, 外眼角偏移, 瞳孔半徑]
-    const E = { ring: [8.4, 6, 3.6, -2.4, 2.5], king: [8, 4.3, 2.2, -2.2, 2.7], tyrant: [8.6, 3.5, 1.9, -3.4, 2.1], calm: [7, 4.6, 2.4, -1, 2.7], narrow: [7.4, 2.8, 1.5, -1.6, 2.1], sharp: [7, 4, 2, -2, 2.4], fierce: [7.4, 4.2, 2.2, -2.8, 2.3], glare: [7.8, 5.4, 3, -2.6, 2.2], wide: [7, 6.2, 3.2, -.8, 3.1], sleepy: [7, 3.2, 2.4, .8, 2.5], phoenix: [8.6, 3.2, 1.6, -4, 2.2], doe: [7.4, 6.4, 3, -1.8, 3.5], smile: [7, 0, 0, 0, 0], patch: [7.4, 4.2, 2.2, -2.8, 2.3] }[o.eye];
-    for (const m of [-1, 1]) {
-      const x = 50 + m * 11.8, y = 50, ix = x - m * E[0], ox = x + m * E[0], oy = y + E[3];
-      if (o.eye === 'patch' && m === -1) { s += p('M29 44Q38 40 46 45Q47 56 38 58Q29 56 29 44Z', '#1c1618', `stroke="${GOLD}" stroke-width=".9"`) + l('M46 45L74 33M30 45L24 41', '#1c1618', 2); continue; }
-      if (o.eye === 'smile') s += l(`M${ix} ${y + 1}Q${x} ${y - 5} ${ox} ${y + 1}`, INK, 2) + l(`M${ox} ${y + 2}l${m * 3} 1.500M${ox} ${y}l${m * 3.4} -.500`, dark, .8);
-      else {
-        const lid = `M${ix} ${y + 1}Q${x - m} ${y - E[1] * 1.7} ${ox} ${oy}`;
-        s += p(`${lid}Q${x} ${y + E[2] * 1.7} ${ix} ${y + 1}Z`, '#fbf7ee') + `<clipPath id="e${m + 1}@@"><path d="${lid}Q${x} ${y + E[2] * 1.7} ${ix} ${y + 1}Z"/></clipPath><g clip-path="url(#e${m + 1}@@)"><circle cx="${x}" cy="${y - .8}" r="${E[4] + .9}" fill="${o.iris || '#4c2f1f'}"/><circle cx="${x}" cy="${y - .8}" r="${E[4] * .6}" fill="#140c0a"/></g><circle cx="${x + 1}" cy="${y - 2}" r="${o.fem ? 1.1 : .8}" fill="#fff"/>` + l(lid, INK, o.fem ? 2.2 : 1.8) + l(`M${ox} ${oy}Q${x} ${y + E[2] * 1.7} ${ix + m * 2} ${y + 1.6}`, dark, .7);
-        if (o.fem) s += l(`M${ox} ${oy}l${m * 3} -2`, INK, 1.7);
-        if (['fierce', 'glare', 'tyrant', 'ring'].includes(o.eye)) s += l(`M${ix + m} ${y + 5}Q${x} ${y + 7} ${ox - m * 2} ${y + 4.5}`, dark, .8, 'opacity=".6"');
-      }
-      // 眉：粗筆壓尾
-      const B = { tyrant: [5.4, 5, -5.5], thin: [1.5, 0, -1], soft: [2.3, 0, 1], sharp: [3, 3.2, -4], thick: [4.6, 2.6, -1.5], silk: [3.2, 1.5, -5], old: [3.6, 1, 4] }[o.brow], by = 41.5;
-      s += p(`M${ix - m} ${by + B[1]}Q${x} ${by - 4.5} ${ox + m * 3} ${by + B[2]}Q${x} ${by - 3 + B[0]} ${ix - m * .5} ${by + B[1] + B[0]}Z`, h);
-      if (o.brow === 'old') s += l(`M${ox + m * 2} ${by + 3}Q${ox + m * 5} ${by + 9} ${ox + m * 4} ${by + 15}`, h, 1.8);
-    }
-    return s;
-  }
-
   const cache = {}; let uid = 0;
   window.portrait = function (o) {
     const f = o.f || 'n', key = o.name + f;
     if (!cache[key]) cache[key] = draw(o, f);
     return cache[key].replace(/@@/g, 'p' + (++uid));
   };
+  // 手繪卡通：平塗、粗黑線、饅頭臉、粗眉、豆豆眼
+  const flat = x => x.replace(/<path[^>]*\sopacity="[^"]*"[^>]*\/>/g, ''), CR = Array.from({ length: 26 }, (_, i) => { const x = (i * 37) % 110 - 8, y = (i * 53) % 118 - 10, w = 5 + i * 7 % 9; return `M${x} ${y}l${w} -${w * .9}`; }).join('');
   function draw(o, f) {
     const q = P[o.name] || { face: 'oval', eye: 'calm', brow: 'soft', hat: 'cap', wear: 'robe' };
-    const F = D.FACTIONS[f].color, c = q.c || F, dark = mix(c, -.45), h = q.hair || '#1f191b', skin = q.tone || '#e8c09b', shade = mix(skin, -.2), line = mix(skin, -.52);
-    const [cw, jw, cy] = FACE[q.face], L = 50 - cw, R = 50 + cw, ear = q.ears || 1;
-    const face = `M${L} 40C${L} 14 ${R} 14 ${R} 40L${R - .6} 53C${R - 1} 64 ${50 + jw} 68 ${50 + jw * .45} ${cy - 2}Q50 ${cy + 1.5} ${50 - jw * .45} ${cy - 2}C${50 - jw} 68 ${L + 1} 64 ${L + .6} 53Z`;
-    const [behind, front] = HAT[q.hat](h, c, skin);
-    let s = `<defs><radialGradient id="g@@" cx=".5" cy=".36" r=".85"><stop offset="0" stop-color="${mix(F, .55)}"/><stop offset=".55" stop-color="${mix(F, -.15)}"/><stop offset="1" stop-color="${mix(F, -.72)}"/></radialGradient><linearGradient id="s@@" x1="0" x2="1" y1="0" y2=".35"><stop offset="0" stop-color="${mix(skin, .2)}"/><stop offset=".55" stop-color="${skin}"/><stop offset="1" stop-color="${shade}"/></linearGradient><linearGradient id="v@@" x1="0" x2="0" y1=".6" y2="1"><stop offset="0" stop-color="#0c0708" stop-opacity="0"/><stop offset="1" stop-color="#0c0708" stop-opacity=".5"/></linearGradient><clipPath id="b@@"><path d="M0 112Q3 87 34 80L50 91L66 80Q97 87 100 112Z"/></clipPath><clipPath id="f@@"><path d="${face}"/></clipPath></defs><rect y="-14" width="100" height="124" fill="url(#g@@)"/>`;
-    // 背景墨痕
-    s += p('M-4 34Q30 14 104 22L104 30Q40 24 -4 46Z', '#fff', 'opacity=".09"') + p('M-4 78Q40 58 104 70L104 84Q46 70 -4 92Z', '#000', 'opacity=".13"');
-    if (BACK[q.prop]) s += BACK[q.prop]();
-    s += behind + wear(q, c, dark);
-    s += p('M39 64H61V80L50 92L39 80Z', shade) + p('M39 72Q50 84 61 70V76Q50 90 39 78Z', line, 'opacity=".35"');
-    for (const m of [-1, 1]) { const x = 50 + m * (cw + 1.5); s += `<ellipse cx="${x}" cy="${51 + (ear - 1) * 5}" rx="4" ry="${6.6 * ear}" fill="${m < 0 ? skin : shade}" stroke="${line}" stroke-width=".6"/>`; if (q.fem) s += `<circle cx="${x}" cy="60" r="1.800" fill="${GOLD}"/>`; }
-    s += p(face, 'url(#s@@)', `stroke="${line}" stroke-width=".9"`);
-    // 臉部明暗
-    s += `<g clip-path="url(#f@@)">${p(`M${R + 2} 20V90H52Q${R - 10} 74 ${R - 7} 52Q${R - 6} 34 ${R - 14} 22Z`, shade, 'opacity=".55"')}<ellipse cx="50" cy="24" rx="32" ry="13" fill="${line}" opacity=".22"/><ellipse cx="${50 - cw * .62}" cy="60" rx="6.500" ry="3.600" fill="${q.fem ? '#e8806f' : '#d9775a'}" opacity="${q.fem ? .34 : .17}"/><ellipse cx="${50 + cw * .62}" cy="60" rx="6.500" ry="3.600" fill="${q.fem ? '#e8806f' : '#d9775a'}" opacity="${q.fem ? .34 : .17}"/></g>`;
-    if (q.paint) s += l('M30 57L38 60M30 61L37 64M70 57L62 60M70 61L63 64', q.paint, 2) + p('M48 38L50 31L52 38L50 43Z', q.paint);
-    s += eyes(q, skin, h);
-    // 鼻、口、皺紋
-    const wide = ['broad', 'round', 'square'].includes(q.face) ? 1.4 : 0;
-    s += l(`M${51 + wide * .4} 47Q53 55 ${54 + wide} 59.500Q52 62 49 61`, line, 1.1) + l(`M${46 - wide} 60Q46.500 61.500 48 61`, line, .9) + p('M48.500 46Q47.500 55 48.500 59L50 59L50 46Z', '#fff', 'opacity=".2"');
-    if (q.fem) s += p('M44.500 67.500Q48 65 50 66.200Q52 65 55.500 67.500Q50 72.500 44.500 67.500Z', '#b93f45') + l('M44.500 67.500Q50 68.800 55.500 67.500', '#6e1f28', .7);
-    else { const grim = q.grim || ['fierce', 'glare', 'patch'].includes(q.eye); s += l(q.eye === 'smile' ? 'M43 67Q50 73 57 67' : grim ? 'M43.500 69.500Q50 66.500 56.500 69.500' : 'M44 68.500Q50 70 56 68', '#7c3a30', 1.7) + l('M47 73Q50 74 53 73', line, .8, 'opacity=".6"'); if (grim) s += l('M47.500 41L48.500 45M52.500 41L51.500 45', line, .9); }
-    if (['white'].includes(q.beard) || q.hair === '#8b8680') s += l('M35 56Q38 58 40 57M65 56Q62 58 60 57M41 34Q50 32 59 34M43 60Q40 63 39 66M57 60Q60 63 61 66', line, .8, 'opacity=".7"');
-    if (q.beard) s += BEARD[q.beard](h);
-    if (q.scar) s += l('M62 55L70 64M64.500 60l3-2.500', '#96493a', 1.5);
-    s += front;
-    if (FRONT[q.prop]) s += FRONT[q.prop]();
-    s += '<rect y="-14" width="100" height="124" fill="url(#v@@)"/>';
-    if (o.name === D.FACTIONS[f].ruler) s += `<rect x="1.500" y="-12.500" width="97" height="121" fill="none" stroke="${GOLD}" stroke-width="2.600"/>`;
+    const F = D.FACTIONS[f].color, c = mix(q.c || F, .12), dark = mix(c, -.35), h = q.hair || '#2a2023', skin = mix(q.tone || '#e8c09b', .22), bg = mix(F, .5), W = 2.1;
+    const fat = ['broad', 'round', 'square', 'lord'].includes(q.face), k = fat ? 1.06 : 1, slim = ['slim', 'heart', 'long'].includes(q.face) ? .95 : 1, cx = 51.5;
+    const [behind, front] = HAT[q.hat](h, c, skin), out = (g, id) => `<g filter="url(#o@@)">${flat(g)}</g>`, two = (d, fill, w) => p(d, fill, `stroke="${INK}" stroke-width="${w}" stroke-linejoin="round"`) + l(d, INK, w * .7, 'transform="translate(.5 .45)"');
+    let s = `<defs><filter id="o@@" x="-15%" y="-15%" width="130%" height="130%"><feMorphology in="SourceAlpha" operator="dilate" radius="1.15" result="a"/><feFlood flood-color="${INK}"/><feComposite in2="a" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter><clipPath id="b@@"><path d="M0 112Q3 87 34 80L50 91L66 80Q97 87 100 112Z"/></clipPath></defs><rect y="-14" width="100" height="124" fill="${bg}"/>` + l(CR, '#fff', 3.4, 'stroke-opacity=".28"');
+    if (BACK[q.prop]) s += out(BACK[q.prop]());
+    s += out(behind) + out(wear(q, c, dark)) + two('M39 70H61V84L50 92L39 84Z', skin, 1.6);
+    for (const m of [-1, 1]) { const x = 50 + m * 26.5 * slim; s += `<ellipse cx="${x}" cy="${50 + ((q.ears || 1) - 1) * 6}" rx="5" ry="${6 * (q.ears || 1)}" fill="${skin}" stroke="${INK}" stroke-width="${W}"/>`; if (q.fem) s += `<circle cx="${x + m * 1.5}" cy="60" r="2.4" fill="#ffd23e" stroke="${INK}" stroke-width="1"/>`; }
+    // 饅頭臉：上窄、臉頰鼓、略不對稱
+    s += `<g transform="translate(50 0) scale(${(k * slim).toFixed(3)} 1) translate(-50 0)">` + two('M25.500 40C25 13 75 13 74.500 39C74 47 82.500 53 82 65C80.500 82 64 85.500 51 85.500C35 85.500 20 81 18.500 66C18 54 26 47 25.500 40Z', skin, W);
+    s += `<ellipse cx="29" cy="66" rx="6.400" ry="4" fill="#f2816e" fill-opacity=".6"/><ellipse cx="74" cy="65.500" rx="6" ry="4" fill="#f2816e" fill-opacity=".6"/>`;
+    if (q.paint) s += l('M23 60L33 62M24 65L33 66M79 60L70 62M79 65L70 66', q.paint, 2.4);
+    if (q.beard) s += `<g filter="url(#o@@)" transform="translate(50 ${['mustache', 'goatee'].includes(q.beard) ? 2 : 3}) scale(1.24 1) translate(-50 0)">${flat(BEARD[q.beard](h))}</g>`;
+    // 嘴：偏一側的小嘴，或張口
+    const bushy = q.beard && !['mustache', 'goatee', 'short', 'bristle'].includes(q.beard);
+    if (q.eye === 'smile' || q.grim && !q.fem && q.hat.length % 2) s += two(q.grim ? 'M47 72Q55 69 62 72Q60 79 54 79Q48 79 47 72Z' : 'M44 70Q53 73.500 62 69Q60 79.500 53 79.500Q46 79 44 70Z', '#e0483a', 1.5);
+    else s += l(q.fem ? 'M48 71Q53 75 58.500 70.500' : q.grim ? 'M47 74Q54 70 61 73.500' : 'M46 72.500Q54 76 61 71', bushy ? '#ffe1c8' : INK, 2);
+    s += '</g>' + (q.scar ? l('M66 57L74 66M67.500 63l4-3', '#b5483a', 2) : '') + out(front);
+    // 豆豆眼與粗眉畫在最上層，不會被瀏海或帽簷蓋住
+    const E = [39.5, 62.5], big = q.eye === 'ring' || q.eye === 'wide' || q.eye === 'doe' ? 1.18 : 1, bc = ['#e8e5dc', '#e6e2d8', '#f3f1ea'].includes(q.hair) ? '#f7f4ea' : mix(h, -.45), B = { tyrant: [5.6, 3.6], thin: [2.8, -.8], soft: [4, -1], sharp: [4.8, 2.6], thick: [6, .4], silk: [4.2, 1.2], old: [5.2, -1.6] }[q.brow] || [4.4, 0];
+    E.forEach((x, i) => {
+      const m = i ? 1 : -1;
+      if (q.eye === 'patch' && !i) s += l('M24 44L78 36', INK, 2.4) + two('M31 48Q40 45 48 48Q49 60 40 62Q31 60 31 48Z', '#3a2c30', 1.6);
+      else if (q.eye === 'smile') s += l(`M${x - 5} 56Q${x} 49 ${x + 5} 56`, INK, 2.6);
+      else { s += `<ellipse cx="${x}" cy="54" rx="${3.7 * big}" ry="${5.1 * big}" fill="${INK}"/><ellipse cx="${x + 1.3}" cy="51.700" rx="1.500" ry="1.800" fill="#fff"/>`; if (q.fem) s += l(`M${x + m * 3} 50.500l${m * 3.6} -2.600M${x + m * 3.600} 54l${m * 3.8} -.600`, INK, 1.5); }
+      const d = `M${x - m * 6.4} ${43.6 + B[1]}Q${x} ${40.6 - Math.abs(B[1]) * .3} ${x + m * 7.4} ${43.6 - B[1]}`; if (bc === '#f7f4ea') s += l(d, INK, B[0] + 2.2); s += l(d, bc, B[0]);
+    });
+    if (FRONT[q.prop]) s += out(FRONT[q.prop]());
+    if (o.name === D.FACTIONS[f].ruler) s += `<rect x="2" y="-12" width="96" height="120" fill="none" stroke="#ffd23e" stroke-width="4"/>`;
     return `<svg viewBox="0 -14 100 124" aria-hidden="true" preserveAspectRatio="xMidYMin slice">${s}</svg>`;
   }
 })();

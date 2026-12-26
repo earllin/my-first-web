@@ -6,6 +6,33 @@
   const PAD = 12, WATER = -0.12;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  // 手繪卡通材質：兩階明暗、外擴黑邊（沿平滑法線往外推的背面），以及蠟筆紋貼圖
+  const INK = '#241a16';
+  const GRAD = new T.DataTexture(new Uint8Array([165, 165, 165, 255, 165, 165, 165, 255, 255, 255, 255, 255, 255, 255, 255, 255]), 4, 1); GRAD.minFilter = GRAD.magFilter = T.NearestFilter; GRAD.needsUpdate = true;
+  const toon = o => new T.MeshToonMaterial(Object.assign({ gradientMap: GRAD }, o));
+  function outlineMat(max, px) {
+    const m = new T.MeshBasicMaterial({ color: INK, side: T.BackSide });
+    m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 nS;').replace('#include <project_vertex>', `#include <project_vertex>
+    { mat3 im = mat3(1.); float sc = length(modelMatrix[0].xyz);
+    #ifdef USE_INSTANCING
+    im = mat3(instanceMatrix); sc *= length(im[0]);
+    #endif
+    float len = length(nS); if (len > .001) { vec3 d = normalize(normalMatrix * im * nS); mvPosition.xyz += d * min(len * sc, min(${max.toFixed(4)}, -mvPosition.z / projectionMatrix[1][1] * ${px.toFixed(5)})); gl_Position = projectionMatrix * mvPosition; } }`); };
+    m.customProgramCacheKey = () => 'ink' + max + px; return m;
+  }
+  // 平滑法線：同一位置的法線取平均，長度代表這個零件允許的線寬
+  function smoothN(P, N, glow) {
+    const M = new Map(), n = P.length / 3, key = i => Math.round(P[i * 3] * 2e3) + ',' + Math.round(P[i * 3 + 1] * 2e3) + ',' + Math.round(P[i * 3 + 2] * 2e3), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], out = new Array(P.length).fill(0);
+    if (glow) return out; for (let i = 0; i < n; i++) { const k = key(i); let v = M.get(k); if (!v) M.set(k, v = [0, 0, 0]); for (let a = 0; a < 3; a++) { v[a] += N[i * 3 + a]; lo[a] = Math.min(lo[a], P[i * 3 + a]); hi[a] = Math.max(hi[a], P[i * 3 + a]); } }
+    const w = Math.max(.001, Math.min(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])) * .5; if (w < .0011) return out;
+    for (let i = 0; i < n; i++) { const v = M.get(key(i)), l = Math.hypot(...v) || 1; for (let a = 0; a < 3; a++) out[i * 3 + a] = v[a] / l * w; } return out;
+  }
+  function crayonTex(rep, base = '#fff', k = 1) {
+    const c = document.createElement('canvas'), S = 512; c.width = c.height = S; const g = c.getContext('2d'); let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647; g.fillStyle = base; g.fillRect(0, 0, S, S); g.lineCap = 'round';
+    for (let i = 0; i < 620; i++) { const x = r() * S, y = r() * S, l = 14 + r() * 40; g.strokeStyle = i % 2 ? `rgba(255,255,255,${k * (.1 + r() * .2)})` : `rgba(90,70,40,${k * (.03 + r() * .07)})`; g.lineWidth = 4 + r() * 8; for (const a of [0, -S, S]) for (const b of [0, -S, S]) { g.beginPath(); g.moveTo(x + a, y + b); g.lineTo(x + a + l, y + b - l * .9); g.stroke(); } }
+    const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(rep, rep); t.anisotropy = 4; return t;
+  }
+  
   const V = {}, G = window.GeoData;
   let sun, renderer, scene, cam, canvas, labels, map, groundMat, treeMats = [], waterMat, onFrame;
   const look = { x: W / 2, z: DEP / 2, dist: 24, yaw: 0, goal: null, shake: 0 };
@@ -75,49 +102,45 @@
   function paintGround() {
     const TW = 1300, TH = Math.round(TW * (DEP + PAD * 2) / (W + PAD * 2)), sx = (W + PAD * 2) / TW;
     const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
-    const g = cv.getContext('2d'), img = g.createImageData(TW, TH), px = img.data;
+    let g = cv.getContext('2d'); const img = g.createImageData(TW, TH), px = img.data;
     const near = (x, z, t) => { let b = 0; const r0 = Math.round((z - 1) / 1.5); for (let r = r0 - 1; r <= r0 + 1; r++) { const q0 = Math.round((x - SQ / 2) / SQ - 0.5 * (r & 1)); for (let q = q0 - 1; q <= q0 + 1; q++) if (map[r] && map[r][q] === t) b = Math.max(b, smooth(1.35, 0.5, Math.hypot(x - hx(q, r), z - hz(r)))); } return b; };
     const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    const C6 = [[79, 184, 234], [150, 222, 246], [255, 228, 158], [164, 214, 94], [184, 226, 116], [116, 190, 82], [240, 208, 138], [139, 200, 96], [201, 168, 130], [255, 255, 255]], cls = new Uint8Array(TW * TH), INKED = { 2: 1 };
     for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) {
-      const x = i * sx - PAD, z = j * sx - PAD, h = H(x, z);
-      if (h < -0.55) { const p = (j * TW + i) * 4, k = 1 + (h + 0.55) * 0.9; px[p] = 58 * k; px[p + 1] = 104 * k; px[p + 2] = 112 * k; px[p + 3] = 255; continue; }
-      const slope = Math.hypot(H(x + 0.2, z) - H(x - 0.2, z), H(x, z + 0.2) - H(x, z - 0.2)) / 0.4;
-      const n = fbm(x * 0.6, z * 0.6), fine = noise(x * 9, z * 9);
-      let c = mix([116, 134, 66], [168, 164, 92], smooth(0.3, 0.7, n));
-      c = mix(c, [62, 92, 48], near(x, z, 'f') * 0.8);
-      c = mix(c, [150, 126, 78], near(x, z, 'h') * 0.55);
-      c = mix(c, [58, 92, 52], near(x, z, 'm') * 0.85);
-      c = mix(c, [118, 110, 92], smooth(1.3, 2.4, slope) * 0.75);
-      c = mix(c, [134, 128, 112], smooth(2.1, 2.9, h) * 0.75);
-      c = mix(c, [240, 242, 245], smooth(2.9, 3.5, h + fine * 0.35));
-      c = mix(c, [186, 168, 118], smooth(0.08, -0.12, h));
-      c = mix(c, [96, 140, 134], smooth(-0.16, -0.45, h));
-      const k = 0.86 + fine * 0.2 + noise(x * 23, z * 23) * 0.1, p = (j * TW + i) * 4;
-      px[p] = c[0] * k; px[p + 1] = c[1] * k; px[p + 2] = c[2] * k; px[p + 3] = 255;
+      const x = i * sx - PAD, z = j * sx - PAD, h = H(x, z), n = noise(x * 1.4, z * 1.4) * 0.3; let c = 3;
+      if (h < -0.42) c = 0; else if (h < -0.14) c = 1; else if (h < 0.03) c = 2;
+      else if (h > 2.7 + n) c = 9; else if (h > 1.45 + n) c = 8;
+      else if (near(x, z, 'm') > 0.45 + n) c = 7; else if (near(x, z, 'f') > 0.35 + n) c = 5; else if (near(x, z, 'h') > 0.45 + n) c = 6; else if (fbm(x * 0.6, z * 0.6) > 0.52) c = 4;
+      cls[j * TW + i] = c;
     }
-    g.putImageData(img, 0, 0);
+    for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) {
+      const k = j * TW + i, c = cls[k], p = k * 4; let e = 0;
+      if (i > 1 && j > 1) for (const o of [cls[k - 2], cls[k - TW * 2], cls[k - 1], cls[k - TW]]) if (o !== c && (INKED[Math.max(o, c)] && Math.max(o, c) !== 1)) e = 1;
+      const v = e ? [36, 26, 22] : C6[c]; px[p] = v[0]; px[p + 1] = v[1]; px[p + 2] = v[2]; px[p + 3] = 255;
+    }
+    g.putImageData(img, 0, 0); const big = document.createElement('canvas'); big.width = TW * 2; big.height = TH * 2; g = big.getContext('2d'); g.scale(2, 2); g.drawImage(cv, 0, 0); g.lineCap = 'round'; for (let i = 0; i < 9000; i++) { const x = hash(i, 71) * TW, y = hash(i, 72) * TH, l = 5 + hash(i, 73) * 11; g.strokeStyle = i % 3 ? `rgba(255,255,255,${0.1 + hash(i, 74) * 0.18})` : `rgba(70,50,20,${0.03 + hash(i, 75) * 0.06})`; g.lineWidth = 1.5 + hash(i, 76) * 2.5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y - l * 0.9); g.stroke(); }
     const P = (x, z) => [(x + PAD) / sx, (z + PAD) / sx];
     // 溪流與日月潭（僅景觀，不影響通行）
     g.lineCap = g.lineJoin = 'round';
-    for (const [w, col] of [[6, 'rgba(176,164,120,.7)'], [3.2, '#4f97a8']]) { g.lineWidth = w; g.strokeStyle = col; G.streams.forEach(l => { g.beginPath(); l.forEach(([x, z], k) => { const [a, b] = P(x, z); if (!k) g.moveTo(a, b); else { const [c, d] = P(...l[k - 1]); g.quadraticCurveTo((a + c) / 2 + 9, (b + d) / 2 - 7, a, b); } }); g.stroke(); }); }
-    { const [a, b] = P(...G.lake); g.fillStyle = '#4595aa'; g.strokeStyle = 'rgba(190,180,130,.8)'; g.lineWidth = 2; g.beginPath(); g.ellipse(a, b, 13, 9, 0.5, 0, 7); g.fill(); g.stroke(); }
+    for (const [w, col] of [[5, INK], [3.4, '#6cc8f0']]) { g.lineWidth = w; g.strokeStyle = col; G.streams.forEach(l => { g.beginPath(); l.forEach(([x, z], k) => { const [a, b] = P(x, z); if (!k) g.moveTo(a, b); else { const [c, d] = P(...l[k - 1]); g.quadraticCurveTo((a + c) / 2 + 9, (b + d) / 2 - 7, a, b); } }); g.stroke(); }); }
+    { const [a, b] = P(...G.lake); g.fillStyle = '#6cc8f0'; g.strokeStyle = INK; g.lineWidth = 2; g.beginPath(); g.ellipse(a, b, 13, 9, 0.5, 0, 7); g.fill(); g.stroke(); }
     // 城郊田畝
     D.CITIES.forEach(([, q, r], n) => {
       for (let k = 0; k < 9; k++) {
         const a = k * 0.7 + n, d = 1.15 + hash(k, n) * 0.75, [x, y] = P(hx(q, r) + Math.cos(a) * d, hz(r) + Math.sin(a) * d);
-        g.save(); g.translate(x, y); g.rotate(hash(n, k) * 3); g.fillStyle = ['rgba(196,176,84,.75)', 'rgba(110,142,62,.75)', 'rgba(158,132,74,.75)'][k % 3]; g.fillRect(-9, -6, 18, 12);
-        g.strokeStyle = 'rgba(70,60,30,.35)'; g.lineWidth = 0.8; for (let l = -4; l < 6; l += 3) { g.beginPath(); g.moveTo(-9, l); g.lineTo(9, l); g.stroke(); } g.restore();
+        g.save(); g.translate(x, y); g.rotate(hash(n, k) * 3); g.fillStyle = ['#ffe27a', '#7cc64a', '#e8b868'][k % 3]; g.fillRect(-9, -6, 18, 12);
+        g.strokeStyle = 'rgba(36,26,22,.6)'; g.lineWidth = 0.8; for (let l = -4; l < 6; l += 3) { g.beginPath(); g.moveTo(-9, l); g.lineTo(9, l); g.stroke(); } g.restore();
       }
     });
     // 官道：沿實際可走的路徑
     const roads = [];
     G.roads.forEach(([a, b]) => { const p = pathBetween(D.CITIES[a], D.CITIES[b]); if (p.length) roads.push(p); });
     g.lineCap = g.lineJoin = 'round';
-    for (const [w, col] of [[8, 'rgba(92,72,42,.4)'], [4.5, 'rgba(205,180,126,.85)']]) {
+    for (const [w, col] of [[6.6, INK], [5, '#ffe2a0']]) {
       g.lineWidth = w; g.strokeStyle = col;
       roads.forEach(pts => { g.beginPath(); pts.forEach(([q, r], k) => { const [x, y] = P(hx(q, r), hz(r)); if (!k) g.moveTo(x, y); else if (k === pts.length - 1) g.lineTo(x, y); else { const [x2, y2] = P(hx(...pts[k + 1]), hz(pts[k + 1][1])); g.quadraticCurveTo(x, y, (x + x2) / 2, (y + y2) / 2); } }); g.stroke(); });
     }
-    const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; return t;
+    const t = new T.CanvasTexture(big); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; return t;
   }
   function pathBetween(a, b) {
     const key = (q, r) => q + ',' + r, seen = new Map([[key(a[1], a[2]), { q: a[1], r: a[2], c: 0, p: null }]]), open = [seen.get(key(a[1], a[2]))];
@@ -131,24 +154,24 @@
 
   /* ---------- 幾何工具 ---------- */
   function merge(parts) { // [geometry, color, x, y, z, ry]
-    const pos = [], nor = [], col = [], c = new T.Color();
-    parts.forEach(([geo, color, x = 0, y = 0, z = 0, ry = 0, rx = 0]) => {
+    const pos = [], nor = [], col = [], smo = [], c = new T.Color();
+    parts.forEach(([geo, color, x = 0, y = 0, z = 0, ry = 0, rx = 0, plain = 0]) => {
       const g = (geo.index ? geo.toNonIndexed() : geo.clone()); if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); g.translate(x, y, z);
-      c.set(color); const n = g.attributes.position.count;
+      c.set(color); const n = g.attributes.position.count, sn = smoothN(g.attributes.position.array, g.attributes.normal.array, plain); for (const v of sn) smo.push(v);
       for (let i = 0; i < n * 3; i++) { pos.push(g.attributes.position.array[i]); nor.push(g.attributes.normal.array[i]); }
       for (let i = 0; i < n; i++) col.push(c.r, c.g, c.b);
     });
     const out = new T.BufferGeometry();
     out.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); out.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); out.setAttribute('color', new T.Float32BufferAttribute(col, 3));
-    return out;
+    out.setAttribute('nS', new T.Float32BufferAttribute(smo, 3)); out.addGroup(0, Infinity, 0); out.addGroup(0, Infinity, 1); return out;
   }
   const box = (a, b, c) => new T.BoxGeometry(a, b, c), cone = (r, h, n) => new T.ConeGeometry(r, h, n), cyl = (a, b, h, n) => new T.CylinderGeometry(a, b, h, n);
   const pyr = (r, h) => { const g = cone(r, h, 4); g.rotateY(Math.PI / 4); return g; };
-  const vmat = () => new T.MeshLambertMaterial({ vertexColors: true });
+  const ink = outlineMat(0.022, 0.0042), vmat = () => [toon({ vertexColors: true }), ink];
   let castleGeo, roofGeo, soldierGeo = {}, bannerGeo, sharedMat;
   function buildModels() {
     sharedMat = vmat();
-    const wall = '#cfc3a6', stone = '#8d867a', wood = '#5b3d28', p = [], roof = [];
+    const wall = '#fff0c8', stone = '#b9b0a4', wood = '#a8683a', p = [], roof = [];
     const base = cyl(0.98, 1.14, 0.22, 4); base.rotateY(Math.PI / 4); p.push([base, stone, 0, 0.08, 0]);
     for (const [x, z, a, b] of [[0, 0.64, 1.3, 0.13], [0, -0.64, 1.3, 0.13], [0.64, 0, 0.13, 1.3], [-0.64, 0, 0.13, 1.3]]) {
       p.push([box(a, 0.3, b), wall, x, 0.34, z]);
@@ -156,35 +179,35 @@
     }
     p.push([box(0.3, 0.26, 0.17), wood, 0, 0.3, 0.65], [box(0.44, 0.2, 0.26), wall, 0, 0.58, 0.64]); roof.push([pyr(0.38, 0.2), '#ffffff', 0, 0.78, 0.64]);
     for (const x of [-0.64, 0.64]) for (const z of [-0.64, 0.64]) { p.push([box(0.27, 0.58, 0.27), wall, x, 0.44, z]); roof.push([pyr(0.3, 0.24), '#ffffff', x, 0.84, z]); }
-    [[0.7, 0.34, 0.36], [0.52, 0.28, 0.74], [0.34, 0.24, 1.07]].forEach(([w, h, y]) => { p.push([box(w, h, w), '#eadfc6', 0, y, 0], [box(w * 1.03, 0.05, w * 1.03), wood, 0, y - 0.02, 0]); const g = cyl(w * 0.4, w * 0.84, 0.12, 4); g.rotateY(Math.PI / 4); roof.push([g, '#ffffff', 0, y + h / 2 + 0.05, 0]); });
+    [[0.7, 0.34, 0.36], [0.52, 0.28, 0.74], [0.34, 0.24, 1.07]].forEach(([w, h, y]) => { p.push([box(w, h, w), '#fffaf0', 0, y, 0], [box(w * 1.03, 0.05, w * 1.03), wood, 0, y - 0.02, 0]); const g = cyl(w * 0.4, w * 0.84, 0.12, 4); g.rotateY(Math.PI / 4); roof.push([g, '#ffffff', 0, y + h / 2 + 0.05, 0]); });
     roof.push([pyr(0.26, 0.26), '#ffffff', 0, 1.36, 0]);
-    for (const [x, z] of [[-0.42, 0.3], [0.42, 0.28], [-0.4, -0.36], [0.4, -0.38]]) { p.push([box(0.2, 0.14, 0.16), '#c7b48f', x, 0.26, z]); p.push([pyr(0.17, 0.12), '#6f5a45', x, 0.39, z]); }
+    for (const [x, z] of [[-0.42, 0.3], [0.42, 0.28], [-0.4, -0.36], [0.4, -0.38]]) { p.push([box(0.2, 0.14, 0.16), '#ffe2a0', x, 0.26, z]); p.push([pyr(0.17, 0.12), '#d9743a', x, 0.39, z]); }
     castleGeo = merge(p); roofGeo = merge(roof);
     // 士兵：每名分為制服（勢力色）與裝備兩個網格
     const spots = []; for (let i = 0; i < 16; i++) spots.push([(i % 4 - 1.5) * 0.23, (Math.floor(i / 4) - 1.5) * 0.23]);
     const wide = []; for (let i = 0; i < 9; i++) wide.push([(i % 3 - 1) * 0.33, (Math.floor(i / 3) - 1) * 0.38]);
-    const make = (list, body, gear) => { const a = [], b = []; list.forEach(([x, z]) => { body.forEach(o => a.push([o[0], '#ffffff', x + o[1], o[2], z + o[3], 0, o[4] || 0])); gear.forEach(o => b.push([o[0], o[1], x + o[2], o[3], z + o[4], 0, o[5] || 0])); }); const A = merge(a), B = merge(b); A.userData.per = A.attributes.position.count / list.length; B.userData.per = B.attributes.position.count / list.length; return { body: A, gear: B, n: list.length }; };
-    const torso = [cone(0.075, 0.2, 6), 0, 0.13, 0], head = [new T.SphereGeometry(0.038, 6, 5), '#e2bb94', 0, 0.25, 0], helm = [cone(0.05, 0.06, 6), '#3f4148', 0, 0.295, 0];
-    soldierGeo.spear = make(spots, [torso], [head, helm, [box(0.014, 0.52, 0.014), '#6a4a2c', 0.07, 0.27, 0.03, 0.2], [cone(0.02, 0.07, 4), '#d9dde2', 0.07, 0.55, 0.085, 0.2]]);
-    soldierGeo.bow = make(spots, [torso], [head, helm, [new T.TorusGeometry(0.1, 0.009, 4, 8, Math.PI), '#6a4a2c', 0.06, 0.16, 0.06]]);
-    soldierGeo.horse = make(wide, [[cone(0.07, 0.18, 6), 0, 0.33, -0.02], [box(0.115, 0.03, 0.17), 0, 0.235, -0.02]], [[head[0], head[1], 0, 0.44, -0.02], [helm[0], helm[1], 0, 0.485, -0.02], [box(0.1, 0.12, 0.28), '#5a3d28', 0, 0.17, 0], [box(0.06, 0.16, 0.07), '#5a3d28', 0, 0.27, 0.15, 0.4], [box(0.05, 0.05, 0.12), '#4a3220', 0, 0.33, 0.21], ...[[-0.035, 0.1], [0.035, 0.1], [-0.035, -0.1], [0.035, -0.1]].map(([x, z]) => [box(0.024, 0.13, 0.024), '#3b281a', x, 0.06, z]), [box(0.012, 0.012, 0.42), '#6a4a2c', 0.09, 0.33, 0.12]]);
-    soldierGeo.siege = make([[-0.24, 0], [0.24, 0]], [[pyr(0.24, 0.14), 0, 0.88, 0], [box(0.3, 0.05, 0.3), 0, 0.72, 0]], [[box(0.26, 0.62, 0.26), '#7a5836', 0, 0.42, 0], [box(0.29, 0.03, 0.29), '#4c3420', 0, 0.3, 0], [box(0.29, 0.03, 0.29), '#4c3420', 0, 0.52, 0], ...[[-0.15, 0.1], [0.15, 0.1], [-0.15, -0.1], [0.15, -0.1]].map(([x, z]) => { const g = cyl(0.08, 0.08, 0.04, 9); g.rotateZ(Math.PI / 2); return [g, '#33241a', x, 0.08, z]; })]);
+    const make = (list, body, gear) => { const a = [], b = []; list.forEach(([x, z]) => { body.forEach(o => a.push([o[0], '#ffffff', x + o[1], o[2], z + o[3], 0, o[4] || 0])); gear.forEach(o => b.push([o[0], o[1], x + o[2], o[3], z + o[4], 0, o[5] || 0, o[6] || 0])); }); const A = merge(a), B = merge(b); A.userData.per = A.attributes.position.count / list.length; B.userData.per = B.attributes.position.count / list.length; return { body: A, gear: B, n: list.length }; };
+    const eye = (x, y, z) => [new T.SphereGeometry(0.0115, 5, 4), '#241a16', x, y, z, 0, 1], torso = [cyl(0.05, 0.078, 0.14, 8), 0, 0.09, 0], head = [new T.SphereGeometry(0.074, 10, 8), '#f8cfa0', 0, 0.215, 0], helm = [new T.SphereGeometry(0.079, 10, 5, 0, 6.2832, 0, 1.35), '#5a6478', 0, 0.228, -0.006], face = (y, z) => [eye(-0.026, y, z + 0.07), eye(0.026, y, z + 0.07)];
+    soldierGeo.spear = make(spots, [torso], [head, helm, ...face(0.21, 0), [box(0.014, 0.52, 0.014), '#a8683a', 0.07, 0.27, 0.03, 0.2], [cone(0.02, 0.07, 4), '#d9dde2', 0.07, 0.55, 0.085, 0.2]]);
+    soldierGeo.bow = make(spots, [torso], [head, helm, ...face(0.21, 0), [new T.TorusGeometry(0.1, 0.009, 4, 8, Math.PI), '#a8683a', 0.06, 0.16, 0.06]]);
+    soldierGeo.horse = make(wide, [[cone(0.07, 0.18, 6), 0, 0.33, -0.02], [box(0.115, 0.03, 0.17), 0, 0.235, -0.02]], [[head[0], head[1], 0, 0.46, -0.02], [helm[0], helm[1], 0, 0.473, -0.026], ...face(0.455, -0.02), [box(0.1, 0.12, 0.28), '#b5733e', 0, 0.17, 0], [box(0.06, 0.16, 0.07), '#b5733e', 0, 0.27, 0.15, 0.4], [box(0.05, 0.05, 0.12), '#b5733e', 0, 0.33, 0.21], ...[[-0.035, 0.1], [0.035, 0.1], [-0.035, -0.1], [0.035, -0.1]].map(([x, z]) => [box(0.024, 0.13, 0.024), '#8a5230', x, 0.06, z]), [box(0.012, 0.012, 0.42), '#a8683a', 0.09, 0.33, 0.12]]);
+    soldierGeo.siege = make([[-0.24, 0], [0.24, 0]], [[pyr(0.24, 0.14), 0, 0.88, 0], [box(0.3, 0.05, 0.3), 0, 0.72, 0]], [[box(0.26, 0.62, 0.26), '#d09a58', 0, 0.42, 0], [box(0.29, 0.03, 0.29), '#8a5230', 0, 0.3, 0], [box(0.29, 0.03, 0.29), '#8a5230', 0, 0.52, 0], ...[[-0.15, 0.1], [0.15, 0.1], [-0.15, -0.1], [0.15, -0.1]].map(([x, z]) => { const g = cyl(0.08, 0.08, 0.04, 9); g.rotateZ(Math.PI / 2); return [g, '#33241a', x, 0.08, z]; })]);
     bannerGeo = new T.PlaneGeometry(0.46, 0.34, 6, 1); bannerGeo.translate(0.23, 0, 0);
   }
   const fmats = {};
-  const factionMat = f => fmats[f] || (fmats[f] = new T.MeshLambertMaterial({ color: D.FACTIONS[f].color, vertexColors: true }));
+  const factionMat = f => fmats[f] || (fmats[f] = [toon({ color: D.FACTIONS[f].color, vertexColors: true }), ink]);
   const banners = [];
   const bannerMats = {};
   function bannerMat(f) {
     if (bannerMats[f]) return bannerMats[f];
     const c = document.createElement('canvas'); c.width = 92; c.height = 68; const g = c.getContext('2d');
-    g.fillStyle = D.FACTIONS[f].color; g.fillRect(0, 0, 92, 68); g.fillStyle = '#f6ead0'; g.fillRect(0, 0, 92, 5); g.fillRect(0, 63, 92, 5);
-    g.font = 'bold 46px "Noto Serif TC","Songti TC",serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(D.FACTIONS[f].name[0], 46, 36);
+    g.fillStyle = D.FACTIONS[f].color; g.fillRect(0, 0, 92, 68); g.strokeStyle = INK; g.lineWidth = 9; g.strokeRect(0, 0, 92, 68); g.fillStyle = '#fff'; g.lineJoin = 'round';
+    g.font = '46px Huninn,"Noto Sans TC","PingFang TC",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.strokeText(D.FACTIONS[f].name[0], 46, 36); g.fillText(D.FACTIONS[f].name[0], 46, 36);
     const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
     return (bannerMats[f] = new T.MeshBasicMaterial({ map: t, side: T.DoubleSide }));
   }
   function banner(f, h) {
-    const g = new T.Group(), pole = new T.Mesh(cyl(0.014, 0.014, h, 5), new T.MeshLambertMaterial({ color: '#4a3422' })); pole.position.y = h / 2;
+    const g = new T.Group(), pole = new T.Mesh(cyl(0.014, 0.014, h, 5), toon({ color: '#8a5230' })); pole.position.y = h / 2;
     const flag = new T.Mesh(bannerGeo.clone(), bannerMat(f)); flag.position.y = h - 0.19; g.add(pole, flag); g.userData.flag = flag; banners.push(flag); return g;
   }
   function dropBanner(g) { const i = banners.indexOf(g.userData.flag); if (i >= 0) banners.splice(i, 1); g.userData.flag.geometry.dispose(); }
@@ -195,11 +218,11 @@
     renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
-    renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
-    scene = new T.Scene(); scene.background = new T.Color('#b9c6c6'); scene.fog = new T.Fog('#b9c6c6', 48, 125);
+    renderer.toneMapping = T.NoToneMapping;
+    scene = new T.Scene(); scene.background = new T.Color('#8fd6f2'); scene.fog = new T.Fog('#8fd6f2', 48, 125);
     cam = new T.PerspectiveCamera(38, 1, 0.5, 180);
-    scene.add(new T.HemisphereLight('#dfe9f2', '#7a6a4c', 1.5));
-    sun = new T.DirectionalLight('#ffe3b0', 2.7); sun.position.set(W / 2 - 18, 24, DEP / 2 - 8); sun.target.position.set(W / 2, 0, DEP / 2); sun.castShadow = true;
+    scene.add(new T.HemisphereLight('#ffffff', '#e8dcc0', 1.7));
+    sun = new T.DirectionalLight('#fff4dc', 1.65); sun.position.set(W / 2 - 18, 24, DEP / 2 - 8); sun.target.position.set(W / 2, 0, DEP / 2); sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 80 }); sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.03;
     scene.add(sun, sun.target);
     // 河道與渡口
@@ -209,11 +232,11 @@
     const pos = [], uv = [], idx = [], n = GX + 1;
     for (let j = 0; j <= GZ; j++) for (let i = 0; i <= GX; i++) { const x = i * STEP - PAD, z = j * STEP - PAD, h = rawHeight(x, z); grid[j * n + i] = h; pos.push(x, h, z); uv.push((x + PAD) / (W + PAD * 2), 1 - (z + PAD) / (DEP + PAD * 2)); if (i < GX && j < GZ) { const a = j * n + i; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1); } }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-    groundMat = new T.MeshLambertMaterial({ map: paintGround() });
+    groundMat = toon({ map: paintGround() });
     const ground = new T.Mesh(g, groundMat); ground.receiveShadow = true; ground.castShadow = true; scene.add(ground);
-    waterMat = new T.MeshPhongMaterial({ color: '#3d7f95', transparent: true, opacity: 0.78, shininess: 40, specular: '#26363a' });
+    waterMat = new T.MeshBasicMaterial({ color: '#4fb8ea', transparent: true, opacity: 0.72 });
     const wg = new T.PlaneGeometry(W + 90, DEP + 90, 90, 110); wg.rotateX(-Math.PI / 2); const water = new T.Mesh(wg, waterMat); water.position.set(W / 2, WATER, DEP / 2); scene.add(water); V.water = water;
-    const floor = new T.Mesh(new T.PlaneGeometry(400, 400), new T.MeshLambertMaterial({ color: 'rgb(37,67,72)' })); floor.rotation.x = -Math.PI / 2; floor.position.set(W / 2, -0.97, DEP / 2); scene.add(floor);
+    const floor = new T.Mesh(new T.PlaneGeometry(400, 400), toon({ color: '#4fb8ea' })); floor.rotation.x = -Math.PI / 2; floor.position.set(W / 2, -0.97, DEP / 2); scene.add(floor);
     G.places.concat(G.peaks).forEach(p => { const el = label(p.h ? 'geo peak' : /海峽|洋/.test(p.name) ? 'geo sea' : 'geo'); el.textContent = p.name; marks.push({ el, x: p.x, z: p.z, y: Math.max(H(p.x, p.z), 0) + (p.h ? 0.5 : 0.1) }); });
     buildModels(); plantTrees();
     hiGroup = new T.Group(); scene.add(hiGroup);
@@ -238,19 +261,19 @@
     const add = (x, z, s) => { const h = H(x, z); if (h < 0.05 || h > 2.4 || D.CITIES.some(c => Math.hypot(x - hx(c[1], c[2]), z - hz(c[2])) < 1.25)) return; (hash(x * 91, z * 77) < 0.55 ? pine : leaf).push([x, h, z, s]); };
     for (let r = 0; r < D.H; r++) for (let q = 0; q < D.W; q++) { const k = map[r][q] === 'f' ? 17 : map[r][q] === 'h' ? 3 : map[r][q] === '.' ? 1 : map[r][q] === 'm' ? 13 : 0; for (let i = 0; i < k; i++) { const a = hash(q * 31 + i, r * 17) * 6.283, d = Math.sqrt(hash(q + i * 7, r * 5 + i)) * 0.92; add(hx(q, r) + Math.cos(a) * d, hz(r) + Math.sin(a) * d, 0.75 + hash(i, q * r + 3) * 0.6); } }
     for (let i = 0; i < 700; i++) { const x = hash(i, 5) * (W + PAD * 2) - PAD, z = hash(i, 9) * (DEP + PAD * 2) - PAD; if (map[clamp(Math.round((z - 1) / 1.5), 0, D.H - 1)][clamp(Math.round((x - SQ / 2) / SQ), 0, D.W - 1)] === 's') add(x, z, 0.8 + hash(i, 2) * 0.4); }
-    const pg = merge([[cyl(0.02, 0.03, 0.14, 5), '#5a412b', 0, 0.06, 0], [cone(0.15, 0.24, 6), '#ffffff', 0, 0.2, 0], [cone(0.11, 0.22, 6), '#ffffff', 0, 0.34, 0]]);
-    const lgeo = merge([[cyl(0.02, 0.03, 0.16, 5), '#5a412b', 0, 0.07, 0], [new T.IcosahedronGeometry(0.14, 0), '#ffffff', 0, 0.24, 0], [new T.IcosahedronGeometry(0.1, 0), '#ffffff', 0.08, 0.3, 0.03]]);
+    const pg = merge([[cyl(0.02, 0.03, 0.14, 5), '#a8683a', 0, 0.06, 0], [cone(0.15, 0.24, 6), '#ffffff', 0, 0.2, 0], [cone(0.11, 0.22, 6), '#ffffff', 0, 0.34, 0]]);
+    const lgeo = merge([[cyl(0.02, 0.03, 0.16, 5), '#a8683a', 0, 0.07, 0], [new T.SphereGeometry(0.14, 8, 6), '#ffffff', 0, 0.24, 0], [new T.SphereGeometry(0.1, 8, 6), '#ffffff', 0.08, 0.3, 0.03]]);
     [[pg, pine], [lgeo, leaf]].forEach(([geo, list]) => {
       const mat = vmat(), mesh = new T.InstancedMesh(geo, mat, list.length), o = new T.Object3D(); mesh.castShadow = true;
-      list.forEach(([x, h, z, s], i) => { o.position.set(x, h - 0.03, z); o.scale.setScalar(s); o.rotation.y = i; o.updateMatrix(); mesh.setMatrixAt(i, o.matrix); }); treeMats.push(mat); scene.add(mesh);
+      list.forEach(([x, h, z, s], i) => { o.position.set(x, h - 0.03, z); o.scale.setScalar(s); o.rotation.y = i; o.updateMatrix(); mesh.setMatrixAt(i, o.matrix); }); treeMats.push(mat[0]); scene.add(mesh);
     });
   }
   // 四季：春櫻、夏綠、秋楓、冬雪
   V.season = function (month) {
     const k = month < 2 || month === 11 ? 3 : month < 5 ? 0 : month < 8 ? 1 : 2;
-    groundMat.color.set(['#ffffff', '#eaf7dc', '#ffe6bd', '#e3ecf8'][k]);
-    treeMats[0].color.set(['#4c7a4a', '#3c7040', '#5b7440', '#6d8c80'][k]); treeMats[1].color.set(['#eea9bb', '#69a048', '#d8782f', '#8d9a5c'][k]);
-    const sky = ['#c6cfca', '#b5cdd2', '#d3c6ac', '#c9d3dc'][k]; scene.background.set(sky); scene.fog.color.set(sky);
+    groundMat.color.set(['#ffffff', '#f2ffe4', '#ffe9bd', '#e6eefc'][k]);
+    treeMats[0].color.set(['#4fae4a', '#3fa04a', '#7aa83e', '#5fb58a'][k]); treeMats[1].color.set(['#ffa8c4', '#7cc94e', '#ff8f3a', '#c9dc7a'][k]);
+    const sky = ['#9adcf4', '#7ccff4', '#ffcf86', '#b9def2'][k]; scene.background.set(sky); scene.fog.color.set(sky);
   };
   const corner = (q, r, k, s) => { const a = Math.PI / 3 * k + Math.PI / 6, x = hx(q, r) + Math.cos(a) * s, z = hz(r) + Math.sin(a) * s; return [x, Math.max(H(x, z), WATER) + 0.045, z]; };
 
@@ -331,8 +354,8 @@
   /* ---------- 火焰與粒子 ---------- */
   let flameTex;
   function sprite(color) {
-    if (!flameTex) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), a = g.createRadialGradient(32, 32, 2, 32, 32, 31); a.addColorStop(0, 'rgba(255,255,255,1)'); a.addColorStop(0.4, 'rgba(255,255,255,.55)'); a.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = a; g.fillRect(0, 0, 64, 64); flameTex = new T.CanvasTexture(c); }
-    return new T.Sprite(new T.SpriteMaterial({ map: flameTex, color, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+    if (!flameTex) { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.beginPath(); g.moveTo(32, 5); g.quadraticCurveTo(62, 34, 50, 52); g.quadraticCurveTo(32, 66, 14, 52); g.quadraticCurveTo(4, 36, 22, 26); g.quadraticCurveTo(30, 18, 32, 5); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = INK; g.lineWidth = 6; g.lineJoin = 'round'; g.stroke(); flameTex = new T.CanvasTexture(c); }
+    return new T.Sprite(new T.SpriteMaterial({ map: flameTex, color, transparent: true, depthWrite: false }));
   }
   function lightFire(q, r) {
     const k = q + ',' + r; if (fires[k]) return;
@@ -355,7 +378,7 @@
   function volley(v, x, z, rock) {
     const y0 = v.g.position.y + (rock ? 0.9 : 0.3), y1 = Math.max(H(x, z), WATER) + 0.3;
     return Promise.all(Array.from({ length: rock ? 3 : 14 }, (_, i) => {
-      const m = new T.Mesh(rock ? new T.DodecahedronGeometry(0.11) : box(0.018, 0.018, 0.3), new T.MeshLambertMaterial({ color: rock ? '#77706a' : '#4a3018' })), ox = (Math.random() - 0.5) * 0.8, oz = (Math.random() - 0.5) * 0.8, d = i * 0.02; scene.add(m);
+      const m = new T.Mesh(rock ? new T.DodecahedronGeometry(0.11) : box(0.018, 0.018, 0.3), toon({ color: rock ? '#77706a' : '#4a3018' })), ox = (Math.random() - 0.5) * 0.8, oz = (Math.random() - 0.5) * 0.8, d = i * 0.02; scene.add(m);
       let prev = new T.Vector3(v.x, y0, v.z);
       return tween(0.55 + d, k => { k = clamp(k * (1 + d) - d, 0, 1); const p = new T.Vector3(v.x + ox + (x - v.x) * k, y0 + (y1 - y0) * k + Math.sin(k * Math.PI) * (rock ? 1.7 : 1.2), v.z + oz + (z - v.z) * k); m.position.copy(p); m.lookAt(p.clone().multiplyScalar(2).sub(prev)); prev = p; }, () => { scene.remove(m); m.geometry.dispose(); m.material.dispose(); });
     }));
@@ -423,7 +446,7 @@
     cam.position.set(look.x + Math.sin(look.yaw) * hd + (Math.random() - 0.5) * sh, Math.sin(pitch) * look.dist + (Math.random() - 0.5) * sh, look.z + Math.cos(look.yaw) * hd);
     cam.lookAt(look.x, 0.2, look.z); cam.setViewOffset(V.w, V.h, V.inset.right / 2, V.inset.bottom / 2, V.w, V.h); cam.updateMatrixWorld();
     if (Math.hypot(look.x - sunAt[0], look.z - sunAt[1]) > 3) { sunAt = [look.x, look.z]; sun.position.set(look.x - 18, 24, look.z - 8); sun.target.position.set(look.x, 0, look.z); renderer.shadowMap.needsUpdate = true; }
-    const wp = V.water.geometry.attributes.position; for (let i = 0; i < wp.count; i++) wp.array[i * 3 + 1] = Math.sin(t * 1.6 + wp.array[i * 3] * 2 + wp.array[i * 3 + 2] * 1.4) * 0.03; wp.needsUpdate = true; if (++wf % 3 === 0) V.water.geometry.computeVertexNormals();
+    const wp = V.water.geometry.attributes.position; for (let i = 0; i < wp.count; i++) wp.array[i * 3 + 1] = Math.sin(t * 1.6 + wp.array[i * 3] * 2 + wp.array[i * 3 + 2] * 1.4) * 0.03; wp.needsUpdate = true; 
     banners.forEach((b, n) => { const p = b.geometry.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(t * 5 - p.getX(i) * 9 + n) * 0.09 * p.getX(i) / 0.46); p.needsUpdate = true; });
     for (const id in units) { const v = units[id]; let d = v.face - v.army.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); v.army.rotation.y += d * Math.min(1, dt * 12); v.army.position.y = v.walking ? Math.abs(Math.sin(t * 14)) * 0.05 : 0; }
     for (const k in fires) fires[k].children.forEach(s => { const a = (t * 0.9 + s.userData.o) % 1; s.position.set(s.userData.x * (1 - a * 0.5), a * 1.1, s.userData.z * (1 - a * 0.5)); s.scale.setScalar(0.6 * (1 - a) + 0.12); s.material.opacity = 1 - a; });
