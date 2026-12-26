@@ -61,15 +61,16 @@
     }
   }
 
-  // 可通行距離場：讓部隊能繞過山河
-  function field(s, goal) {
+  // 可通行距離場：讓部隊能繞過山河，也繞過途中的己方城池（踏入即入城解散）
+  function field(s, goal, f) {
     const d = new Map([[`${goal.q},${goal.r}`, 0]]), open = [[goal.q, goal.r, 0]];
     while (open.length) {
       open.sort((a, b) => a[2] - b[2]);
       const [q, r, c] = open.shift();
       for (const [x, y] of C.neighbors(q, r)) {
         const t = D.TERRAIN[s.map[y][x]].cost, k = `${x},${y}`;
-        if (t > 9) continue;
+        const c0 = C.cityAt(s, x, y);
+        if (t > 9 || (c0 && c0 !== goal && c0.f === f)) continue;
         if (!d.has(k) || d.get(k) > c + t) { d.set(k, c + t); open.push([x, y, c + t]); }
       }
     }
@@ -77,15 +78,13 @@
   }
 
   AI.unitTurn = function (s, u) {
-    if (!s.units.includes(u)) return [];
-    const events = [];
-    if (u.stun) { u.stun = 0; return events; }
+    if (!s.units.includes(u)) return;
+    if (u.stun) { u.stun = 0; return; }
     const act = () => {
       if (u.acted || !s.units.includes(u)) return;
       const T = D.UNIT_TYPES[u.type], tg = C.targets(s, u);
       const enemy = tg.units.sort((a, b) => a.troops - b.troops)[0];
       const goal = tg.cities.find(c => c.id === u.target) || tg.cities[0];
-      let res;
       // 猛將見敵將武藝不如己，偶爾叫陣單挑
       const rival = tg.units.find(e => { const a = C.duelist(s, u), b = C.duelist(s, e); return a && b && C.dist(u, e) === 1 && a.war >= 80 && a.war > b.war + 2 && b.war >= 60; });
       if (rival && u.spirit >= C.DARE_COST && C.rand(s) < 0.25) {
@@ -94,10 +93,9 @@
       }
       const near = s.units.filter(e => e.f !== u.f && C.dist(u, e) <= 2);
       const burnable = near.find(e => C.schemeChance(s, u, e, 'fire') > 0.6);
-      if (burnable && u.spirit >= 30 && C.best(s, u.officers, 'int') >= 75) res = C.scheme(s, u, 'fire', burnable.q, burnable.r);
-      else if (enemy && !(goal && goal.troops < u.troops)) res = C.attack(s, u, enemy.q, enemy.r, u.spirit >= T.tactic.cost ? 'tactic' : 'attack');
-      else if (goal) res = C.attack(s, u, goal.q, goal.r, u.spirit >= T.tactic.cost ? 'tactic' : 'attack');
-      if (res && res.events) events.push(...res.events);
+      if (burnable && u.spirit >= 30 && C.best(s, u.officers, 'int') >= 75) C.scheme(s, u, 'fire', burnable.q, burnable.r);
+      else if (enemy && !(goal && goal.troops < u.troops)) C.attack(s, u, enemy.q, enemy.r, u.spirit >= T.tactic.cost ? 'tactic' : 'attack');
+      else if (goal) C.attack(s, u, goal.q, goal.r, u.spirit >= T.tactic.cost ? 'tactic' : 'attack');
     };
     let goal = u.target !== null ? s.cities[u.target] : null;
     const retreat = u.troops < 1200 || u.food < u.troops * 0.25;
@@ -108,27 +106,24 @@
         u.target = next ? next.id : null; goal = next;
       } else { goal = homes[0]; u.target = goal ? goal.id : null; }
     }
-    if (!goal) { act(); return events; }
+    if (!goal) { act(); return; }
     if (!(goal.f !== u.f && C.dist(u, goal) <= D.UNIT_TYPES[u.type].range) && !u.moved) {
-      const d = field(s, goal);
+      const d = field(s, goal, u.f);
       const best = [...C.reach(s, u).values()]
-        .filter(n => { const o = C.unitAt(s, n.q, n.r); return !o || o === u; })
+        .filter(n => { const o = C.unitAt(s, n.q, n.r), c = C.cityAt(s, n.q, n.r); return (!o || o === u) && (!c || c === goal); })
         .map(n => ({ n, v: (d.has(`${n.q},${n.r}`) ? d.get(`${n.q},${n.r}`) : 999) + n.cost * 0.01 }))
         .sort((a, b) => a.v - b.v)[0];
       if (best && (best.n.q !== u.q || best.n.r !== u.r)) {
         const res = C.move(s, u, best.n.q, best.n.r);
-        if (res.entered) return events;
+        if (res.entered) return;
       }
     }
     act();
-    return events;
   };
 
   AI.factionTurn = function (s, f) {
-    const events = [];
-    for (const c of s.cities.filter(x => x.f === f)) { develop_or_war(s, c); }
-    for (const u of s.units.filter(x => x.f === f)) events.push(...AI.unitTurn(s, u));
-    return events;
+    for (const c of s.cities.filter(x => x.f === f)) develop_or_war(s, c);
+    for (const u of s.units.filter(x => x.f === f)) AI.unitTurn(s, u);
   };
   function develop_or_war(s, c) {
     if (c.f === 'n') { C.idle(s, c).forEach(o => C.drill(s, c, o.id)); return; }
@@ -139,15 +134,13 @@
 
   // 結束玩家回合：電腦行動後進入下個月
   AI.endTurn = function (s) {
-    const events = [];
     s.units.filter(u => u.f === s.player && u.stun).forEach(u => { u.stun = 0; });
     // 行動順序逐月輪替，避免固定的先手優勢
     const all = ['chi', 'qing', 'xuan', 'jin'], k = s.turn % 4;
     for (const f of [...all.slice(k), ...all.slice(0, k), 'n']) {
-      if (f !== s.player && !s.over) events.push(...AI.factionTurn(s, f));
+      if (f !== s.player && !s.over) AI.factionTurn(s, f);
     }
     C.endMonth(s);
-    return events;
   };
 
   root.AI = AI;

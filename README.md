@@ -16,3 +16,9 @@
 | `js/sound.js` | 合成音效 |
 | `js/ui.js` | 面板、指令與回合流程 |
 | `vendor/` | three.js r159（MIT 授權） |
+| `tests/` | 規則、電腦勢力、肖像測試；`tests/e2e/` 為瀏覽器測試 |
+
+## 測試
+
+- `npm test`：規則引擎與電腦勢力，只需 Node 20 以上，不必安裝套件
+- `npm run test:e2e`：以真實瀏覽器操作遊戲，需先執行 `npm install --no-save playwright && npx playwright install chromium`
