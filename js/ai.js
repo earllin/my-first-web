@@ -86,6 +86,12 @@
       const enemy = tg.units.sort((a, b) => a.troops - b.troops)[0];
       const goal = tg.cities.find(c => c.id === u.target) || tg.cities[0];
       let res;
+      // 猛將見敵將武藝不如己，偶爾叫陣單挑
+      const rival = tg.units.find(e => { const a = C.duelist(s, u), b = C.duelist(s, e); return a && b && C.dist(u, e) === 1 && a.war >= 80 && a.war > b.war + 2 && b.war >= 60; });
+      if (rival && u.spirit >= C.DARE_COST && C.rand(s) < 0.25) {
+        const d = C.dare(s, u, rival.q, rival.r);
+        if (d.ok && d.accepted) { C.duelEnd(s, C.duelAuto(s, C.duelNew(s, u, rival))); return; }
+      }
       const near = s.units.filter(e => e.f !== u.f && C.dist(u, e) <= 2);
       const burnable = near.find(e => C.schemeChance(s, u, e, 'fire') > 0.6);
       if (burnable && u.spirit >= 30 && C.best(s, u.officers, 'int') >= 75) res = C.scheme(s, u, 'fire', burnable.q, burnable.r);

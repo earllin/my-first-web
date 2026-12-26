@@ -267,7 +267,9 @@
 
   /* ---------- 戰鬥 ---------- */
   function power(s, u) {
-    const L = C.best(s, u.officers, 'lead'), W = C.best(s, u.officers, 'war');
+    // 負傷的武將統率與武力打八折
+    const fit = k => Math.max(...u.officers.map(i => s.officers[i][k] * (s.officers[i].hurt ? 0.8 : 1)));
+    const L = fit('lead'), W = fit('war');
     let atk = (W * 0.6 + L * 0.4) * D.UNIT_TYPES[u.type].atk;
     let def = L * 0.7 + W * 0.3;
     const k = (0.7 + u.train / 200) * (1 + u.smith * 0.05) * (u.food > 0 ? 1 : 0.6);
@@ -333,14 +335,19 @@
   };
 
   // kind: 'attack' | 'tactic'
-  C.attack = function (s, u, q, r, kind) {
+  // noDuel：不觸發單挑（預估傷害，或介面已先處理過單挑時使用）
+  C.attack = function (s, u, q, r, kind, noDuel) {
     if (u.acted || u.stun) return fail('此部隊本月已行動');
     const T = D.UNIT_TYPES[u.type];
     if (C.dist(u, { q, r }) > T.range) return fail('超出射程');
     const enemy = C.unitAt(s, q, r), city = C.cityAt(s, q, r);
     if (!(enemy && enemy.f !== u.f) && !(city && city.f !== u.f)) return fail('沒有目標');
-    const tactic = kind === 'tactic';
+    let tactic = kind === 'tactic';
     if (tactic && u.spirit < T.tactic.cost) return fail('氣力不足');
+    if (!noDuel && enemy && enemy.f !== u.f && C.duelTrigger(s, u, enemy)) {
+      C.duelEnd(s, C.duelAuto(s, C.duelNew(s, u, enemy)));
+      if (u.spirit < T.tactic.cost) tactic = false;
+    }
     let mult = 1;
     if (tactic) { u.spirit -= T.tactic.cost; mult = T.tactic.mult * (C.hasSkill(s, u.officers, '猛將') ? 1.25 : 1); }
     u.acted = true; u.moved = true;
@@ -377,16 +384,6 @@
         C.log(s, `${head}${C.leader(s, target).name}隊，殺傷 ${dmg}。`, u.f);
         return dmg;
       };
-      // 一騎討
-      const foeLead = enemy.officers.map(i => s.officers[i]).sort((a, b) => b.war - a.war)[0];
-      const mine = u.officers.map(i => s.officers[i]).sort((a, b) => b.war - a.war)[0];
-      if (C.dist(u, enemy) === 1 && mine.war >= 75 && foeLead.war >= 75 && C.rand(s) < 0.12) {
-        const win = mine.war + C.rand(s) * 30 > foeLead.war + C.rand(s) * 30;
-        const loser = win ? enemy : u;
-        loser.spirit = 0; loser.troops -= Math.round(loser.troops * 0.1);
-        const m = `一騎討！${(win ? mine : foeLead).name}擊敗${(win ? foeLead : mine).name}！`;
-        C.log(s, m, u.f); events.push({ q: enemy.q, r: enemy.r, duel: m });
-      }
       strike(enemy, mult);
       if (tactic && u.type === 'bow') s.units.filter(e => e !== enemy && e.f !== u.f && C.dist(e, enemy) === 1).forEach(e => { strike(e, 0.7); if (e.troops <= 0) C.destroyUnit(s, e, u.f); });
       if (tactic && u.type === 'horse') enemy.spirit = Math.max(0, enemy.spirit - 30);
@@ -407,17 +404,118 @@
     return { ok: true, msg: head, events };
   };
 
+  /* ---------- 單挑 ---------- */
+  // 三招相剋：猛攻勝蓄勢、架擋勝猛攻、蓄勢勝架擋；鬥志滿 2 可放絕招
+  C.MOVES = {
+    strike: { name: '猛攻', desc: '克蓄勢，怕架擋' }, guard: { name: '架擋', desc: '克猛攻，怕蓄勢' },
+    focus: { name: '蓄勢', desc: '積鬥志，怕猛攻' }, finish: { name: '絕招', desc: '耗 2 鬥志，重創對手' },
+  };
+  C.DARE_COST = 20;
+  const DUEL_ROUNDS = 8;
+  C.duelist = (s, u) => u.officers.map(i => s.officers[i]).filter(o => !o.hurt).sort((a, b) => b.war - a.war)[0] || null;
+  C.duelTrigger = function (s, u, enemy) {
+    const a = C.duelist(s, u), b = C.duelist(s, enemy);
+    return !!a && !!b && C.dist(u, enemy) === 1 && a.war >= 70 && b.war >= 70 && C.rand(s) < 0.12;
+  };
+  C.duelNew = function (s, u, enemy) {
+    const side = x => { const o = C.duelist(s, x); return { o: o.id, unit: x.id, f: x.f, war: o.war, int: o.int, skill: o.skill, hp: 100, g: 0 }; };
+    return { a: side(u), b: side(enemy), rounds: [], over: false, win: null, fled: false };
+  };
+  C.duelThink = function (s, me, foe) {
+    const w = { strike: 0.42 + (me.skill === '猛將' ? 0.1 : 0), guard: 0.3 + (foe.g >= 2 ? 0.2 : 0) + (me.hp < 35 ? 0.1 : 0), focus: me.g >= 3 ? 0 : 0.28, finish: me.g >= 2 ? 0.9 : 0 };
+    let k = C.rand(s) * (w.strike + w.guard + w.focus + w.finish);
+    for (const m in w) { k -= w[m]; if (k < 0) return m; }
+    return 'strike';
+  };
+  // 對手先決定招式；智力高者較能看破
+  C.duelPlan = function (s, d) {
+    d.next = C.duelThink(s, d.b, d.a);
+    d.sight = clamp(0.55 + (d.a.int - d.b.int) / 250, 0.35, 0.85);
+    const others = ['strike', 'guard', 'focus'].filter(m => m !== d.next);
+    const lie = others[Math.floor(C.rand(s) * others.length)];
+    d.tell = C.rand(s) < d.sight ? d.next : lie;
+    return d;
+  };
+  C.duelRound = function (s, d, ma, mb) {
+    const { a, b } = d;
+    const blow = (x, y) => clamp(20 + (x.war - y.war) * 0.35, 8, 36) * (0.85 + C.rand(s) * 0.3);
+    // x 出 m、y 出 n 時，y 受到的傷害
+    const dmg = (x, y, m, n) => Math.round(
+      m === 'strike' ? blow(x, y) * ({ strike: 1, guard: 0.25, focus: 1.35, finish: 0.5 }[n])
+        : m === 'guard' ? (n === 'strike' ? blow(x, y) * 0.85 : 0)
+          : m === 'finish' ? blow(x, y) * ({ strike: 2.1, guard: 1.1, focus: 2.4, finish: 1.8 }[n]) : 0);
+    const db = dmg(a, b, ma, mb), da = dmg(b, a, mb, ma);
+    const gain = (m, n) => (m === 'finish' ? -2 : m === 'focus' ? (n === 'guard' ? 2 : 1) : 0);
+    a.g = clamp(a.g + gain(ma, mb), 0, 3); b.g = clamp(b.g + gain(mb, ma), 0, 3);
+    a.hp = Math.max(0, a.hp - da); b.hp = Math.max(0, b.hp - db);
+    const R = { ma, mb, da, db, ha: a.hp, hb: b.hp, ga: a.g, gb: b.g };
+    d.rounds.push(R);
+    if (a.hp <= 0 || b.hp <= 0 || d.rounds.length >= DUEL_ROUNDS) {
+      d.over = true;
+      const gap = a.hp - b.hp;
+      d.win = (a.hp <= 0 || b.hp <= 0) ? (gap > 0 ? 'a' : gap < 0 ? 'b' : null) : Math.abs(gap) < 12 ? null : gap > 0 ? 'a' : 'b';
+    }
+    return R;
+  };
+  C.duelFlee = function (d) { d.over = true; d.win = 'b'; d.fled = true; return d; };
+  C.duelAuto = function (s, d) { while (!d.over) C.duelRound(s, d, C.duelThink(s, d.a, d.b), C.duelThink(s, d.b, d.a)); return d; };
+  C.duelEnd = function (s, d) {
+    const ua = s.units.find(x => x.id === d.a.unit), ub = s.units.find(x => x.id === d.b.unit);
+    const na = s.officers[d.a.o].name, nb = s.officers[d.b.o].name;
+    let msg;
+    if (!d.win) { msg = `單挑！${na}與${nb}大戰 ${d.rounds.length} 合，不分勝負。`; }
+    else {
+      const [W, L, uw, ul] = d.win === 'a' ? [na, nb, ua, ub] : [nb, na, ub, ua];
+      const loser = s.officers[(d.win === 'a' ? d.b : d.a).o];
+      uw.spirit = Math.min(100, uw.spirit + 25);
+      if (d.fled) { ul.spirit = Math.max(0, ul.spirit - 40); ul.troops -= Math.round(ul.troops * 0.05); msg = `單挑！${L}不敵${W}，撥馬而走。`; }
+      else {
+        ul.spirit = 0; ul.troops -= Math.round(ul.troops * 0.1);
+        if ((d.win === 'a' ? d.b : d.a).hp <= 0) loser.hurt = 3;
+        msg = `單挑！${W}擊敗${L}${loser.hurt ? `，${L}負傷` : ''}！`;
+      }
+    }
+    C.log(s, msg, d.win === 'b' ? d.b.f : d.a.f);
+    emit({ t: 'duel', f: d.a.f, foe: d.b.f, q: ub.q, r: ub.r, a: { o: d.a.o, f: d.a.f }, b: { o: d.b.o, f: d.b.f }, rounds: d.rounds, win: d.win, msg, left: { [ua.id]: ua.troops, [ub.id]: ub.troops } });
+    d.msg = msg; return d;
+  };
+  C.dareChance = function (s, u, enemy) {
+    const a = C.duelist(s, u), b = C.duelist(s, enemy);
+    if (!a || !b) return 0;
+    return clamp(0.6 + (b.war - a.war) / 60 + (b.skill === '猛將' ? 0.2 : 0), 0.1, 0.95);
+  };
+  // 叫陣：對手可能拒戰；拒戰則對方士氣受挫，我方仍可攻擊
+  C.dare = function (s, u, q, r) {
+    if (u.acted || u.stun) return fail('此部隊本月已行動');
+    if (u.dared) return fail('本月已叫陣過');
+    if (u.spirit < C.DARE_COST) return fail('氣力不足');
+    const enemy = C.unitAt(s, q, r);
+    if (!enemy || enemy.f === u.f || C.dist(u, enemy) !== 1) return fail('單挑需與敵軍相鄰');
+    const a = C.duelist(s, u), b = C.duelist(s, enemy);
+    if (!a) return fail('我方將領負傷，無法單挑');
+    if (!b) return fail('敵將負傷，不會應戰');
+    u.spirit -= C.DARE_COST; u.dared = true;
+    if (C.rand(s) < C.dareChance(s, u, enemy)) { u.acted = true; u.moved = true; return { ok: true, msg: `${b.name}應戰！`, accepted: true, enemy }; }
+    enemy.spirit = Math.max(0, enemy.spirit - 15);
+    const msg = `${a.name}叫陣，${b.name}拒不應戰。`;
+    C.log(s, msg, u.f);
+    emit({ t: 'refuse', f: u.f, foe: enemy.f, q, r });
+    return { ok: true, msg, accepted: false };
+  };
+  C.duelOdds = function (s, u, enemy) {
+    const t = { seed: 4242, officers: s.officers }; let w = 0; const N = 80;
+    for (let i = 0; i < N; i++) { const d = C.duelAuto(t, C.duelNew(t, u, enemy)); w += d.win === 'a' ? 1 : 0; }
+    return w / N;
+  };
+
   C.forecast = function (s, u, q, r, kind) {
     const hook = C.onEvent; C.onEvent = null;
     try {
-      for (let k = 0; k < 6; k++) {
-        const t = JSON.parse(JSON.stringify(s)); t.seed = 977 * (k + 3);
-        const res = C.attack(t, t.units.find(x => x.id === u.id), q, r, kind);
-        if (!res.ok || res.events.some(e => e.duel)) continue;
-        const sum = (a, b) => res.events.filter(e => e.n && e.q === a && e.r === b).reduce((n, e) => n + e.n, 0);
-        return { deal: sum(q, r), take: sum(u.q, u.r), captured: !!res.captured };
-      }
-      return null;
+      const t = JSON.parse(JSON.stringify(s)); t.seed = 977;
+      const res = C.attack(t, t.units.find(x => x.id === u.id), q, r, kind, true);
+      if (!res.ok) return null;
+      const sum = (a, b) => res.events.filter(e => e.n && e.q === a && e.r === b).reduce((n, e) => n + e.n, 0);
+      return { deal: sum(q, r), take: sum(u.q, u.r), captured: !!res.captured };
     } finally { C.onEvent = hook; }
   };
 
@@ -492,7 +590,7 @@
       u.food = Math.max(0, u.food - Math.round(u.troops * 0.2));
       if (u.food === 0) { u.troops -= Math.round(u.troops * 0.15) + 200; C.log(s, `${C.leader(s, u).name}隊斷糧，士卒逃散。`, u.f); }
       if (u.troops <= 0) { C.destroyUnit(s, u, 'n'); continue; }
-      u.moved = false; u.acted = false;
+      u.moved = false; u.acted = false; u.dared = false;
       u.spirit = Math.min(100, u.spirit + 8);
     }
     for (const c of s.cities) {
@@ -504,7 +602,7 @@
       c.wall = Math.min(c.wallMax, c.wall + 60);
       c.order = clamp(c.order + 2, 0, 100);
     }
-    s.officers.forEach(o => { o.done = false; });
+    s.officers.forEach(o => { o.done = false; if (o.hurt) o.hurt--; });
     s.turn++;
     if (s.turn % 3 === 0 && C.rand(s) < 0.6) {
       const c = s.cities[Math.floor(C.rand(s) * s.cities.length)], e = Math.floor(C.rand(s) * 3);
