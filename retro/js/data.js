@@ -21,6 +21,10 @@ const CHARS = {
     look: { skin: '#e2ae82', hair: '#2b2730', hat: 'helm', hatC: '#7f8c98', body: '#55687a', trim: '#cfd6d8', cape: '#7a2f38', wp: 'spear', beard: 'thin' } },
   zhaoyun: { n: '趙雲', t: '常山虎將', hp: 1.12, str: 1.3, int: .95, agi: 1.3, sk: [['rally', 1], ['rock', 10]],
     look: { skin: '#edc09a', hair: '#24242e', hat: 'plume', hatC: '#e6ecec', body: '#c9d4d6', trim: '#4f97b8', cape: '#3f7fa6', wp: 'spear' } },
+  zhangfei: { n: '張飛', t: '燕人猛將', hp: 1.25, str: 1.4, int: .6, agi: 1.05, sk: [['daze', 1], ['rally', 11]],
+    look: { skin: '#b06a42', hair: '#1a161c', hat: 'band', hatC: '#7a2f38', body: '#33303c', trim: '#c9a13a', cape: '#5c2230', wp: 'spear', beard: 'full' } },
+  guanyu: { n: '關羽', t: '漢水援軍', hp: 1.2, str: 1.45, int: 1.0, agi: 1.1, sk: [['flood', 1], ['rally', 1]],
+    look: { skin: '#b8503a', hair: '#1a161c', hat: 'cloth', hatC: '#3f7a4a', body: '#2f6a42', trim: '#d8b45c', cape: '#24503a', wp: 'blade', beard: 'long' } },
   huangzhong: { n: '黃忠', t: '老當益壯', hp: 1.0, str: 1.42, int: .75, agi: .85, sk: [['rally', 1], ['blaze', 16]],
     look: { skin: '#d59d6c', hair: '#e4e0d4', hat: 'helm', hatC: '#c08a2e', body: '#a8641f', trim: '#f0d080', cape: '#7d3a1c', wp: 'bow', beard: 'long' } },
   weiyan: { n: '魏延', t: '義陽猛士', hp: 1.2, str: 1.34, int: .62, agi: 1.02, sk: [['daze', 10], ['wall', 12]],
@@ -75,10 +79,11 @@ const FOES = {
   navy: { n: '荊州水軍', k: 1.0, agi: 1.15, hum: 1, weak: 'fire', cast: ['flood'], look: { skin: '#bd7e4e', hair: '#231f25', hat: 'scarf', hatC: '#2c7c86', body: '#2b616e', trim: '#d8d2b4', wp: 'sword' } },
   guard: { n: '中軍精銳', k: 1.25, agi: 1.05, hum: 1, weak: 'fire', def: 1.2, look: { skin: '#e0ad80', hair: '#2a2730', hat: 'horn', hatC: '#8c2f34', body: '#722a36', trim: '#d9b154', cape: '#2e2a38', wp: 'blade' } },
   // 首領
-  b_xiahoulan: { n: '夏侯蘭', k: 1.3, hp: 3.6, agi: 1.1, boss: 1, weak: 'fire', cast: ['daze'], look: CHARS.xiahoulan.look },
+  b_xiahoudun: { n: '夏侯惇', k: 1.3, hp: 3.0, agi: 1.05, boss: 1, weak: 'fire', cast: ['rally'], look: { skin: '#d49a6c', hair: '#221d24', hat: 'plume', hatC: '#5a4a34', body: '#6a4a2c', trim: '#d8b45c', cape: '#27406b', wp: 'blade', beard: 'short', patch: 1 } },
+  b_xiahoulan: { n: '夏侯蘭', k: 1.05, hp: 1.3, agi: 1.1, noble: 1, weak: 'fire', cast: ['daze'], look: CHARS.xiahoulan.look },
   b_caochun: { n: '曹純', k: 1.42, hp: 5.6, agi: 1.4, boss: 1, weak: 'rock', cast: ['rally'], look: { skin: '#e6b48a', hair: '#26222c', hat: 'plume', hatC: '#3a3f5c', body: '#343b5e', trim: '#e0b64a', cape: '#8c2f34', wp: 'spear', horse: '#33272b', beard: 'thin' } },
-  b_caoren: { n: '曹仁', k: 1.5, hp: 5.8, agi: .9, boss: 1, weak: 'water', def: 1.35, cast: ['wall', 'rock'], look: { skin: '#d49a6c', hair: '#2a2226', hat: 'horn', hatC: '#6a7078', body: '#4a5564', trim: '#d0a848', cape: '#27406b', wp: 'blade', beard: 'full' } },
-  b_wenpin: { n: '文聘', k: 1.48, hp: 4.7, agi: 1.15, boss: 1, weak: 'fire', cast: ['flood', 'heal'], look: { skin: '#c98d5e', hair: '#2b2328', hat: 'helm', hatC: '#2d6e78', body: '#25606c', trim: '#e2d6a4', cape: '#16404c', wp: 'spear', beard: 'short' } },
+  b_wenpin: { n: '文聘', k: 1.5, hp: 5.6, def: 1.15, agi: 1.15, boss: 1, weak: 'fire', cast: ['flood', 'heal'], look: { skin: '#c98d5e', hair: '#2b2328', hat: 'helm', hatC: '#2d6e78', body: '#25606c', trim: '#e2d6a4', cape: '#16404c', wp: 'spear', beard: 'short' } },
+  b_caimao: { n: '蔡瑁', k: 1.48, hp: 5.0, agi: 1.1, boss: 1, weak: 'fire', cast: ['flood', 'heal'], look: { skin: '#e0ae84', hair: '#2a252b', hat: 'crown', hatC: '#2d6e78', body: '#3a4a7a', trim: '#e2d6a4', cape: '#5a2f4a', wp: 'sword', beard: 'thin' } },
   b_zhangliao: { n: '張遼', k: 1.55, hp: 5.4, agi: 1.35, boss: 1, weak: 'rock', cast: ['rally', 'daze'], look: { skin: '#d9a273', hair: '#201c24', hat: 'plume', hatC: '#514a7c', body: '#443f72', trim: '#d8c070', cape: '#8c2f34', wp: 'blade', beard: 'thin' } },
   b_caocao: { n: '曹操', k: 1.58, hp: 6.4, agi: 1.15, boss: 1, weak: 'fire', cast: ['blaze', 'daze', 'rally', 'healself'], look: { skin: '#e4b48c', hair: '#221e26', hat: 'crown', hatC: '#c79a2c', body: '#7a1f2e', trim: '#f0cc62', cape: '#241f33', wp: 'sword', beard: 'long' } },
 };
@@ -113,31 +118,32 @@ const TOWNS = {
   xinye: { n: '新野', tier: 1, inn: 10, spawn: [11, 17], ground: '.', song: 'town',
     houses: [['inn', 2, 3], ['shop', 15, 3], ['arms', 2, 9], ['muster', 15, 9]], big: [8, 2],
     npcs: [
-      { x: 11, y: 7, look: 'zhuge', who: '諸葛亮', ev: 'zhuge' },
+      { x: 11, y: 7, look: 'zhuge', who: '諸葛亮', ev: 'zhuge', hide: 'l2' },
       { x: 8, y: 12, look: 'liaohua', who: '廖化', ev: 'liaohua', hide: 'j_liaohua' },
-      { x: 14, y: 14, look: 'woman', who: '農婦', say: f => f.l1 ? '烽火又亮了！夜裡看得見光，心就不慌。' : '烽臺一熄，沿江各縣就斷了音訊。大家都在收拾行李。' },
+      { x: 14, y: 14, look: 'woman', who: '農婦', say: f => f.l1 ? '博望坡那把火，城裡都看得見！聽說十萬大軍還沒站穩就退了。' : '曹軍要打過來了。新野這麼小，真的守得住嗎？' },
       { x: 6, y: 15, look: 'kid', who: '孩童', say: () => '陣形要相剋！鋒矢破雁行，雁行破方圓，方圓破鋒矢。我用石頭排過好多次！' },
-      { x: 17, y: 16, look: 'guard', who: '守卒', say: () => '城外往東北走就是博望臺。路上記得帶糧，斷糧的話士兵會一路逃散。' },
+      { x: 17, y: 16, look: 'guard', who: '守卒', say: () => '城外往東北走就是博望坡，夏侯惇的大軍正往那裡去。路上記得帶糧，斷糧的話士兵會一路逃散。' },
     ] },
   dangyang: { n: '當陽', tier: 2, inn: 25, spawn: [11, 17], ground: '.', song: 'town',
     houses: [['shop', 2, 2], ['inn', 9, 3], ['muster', 16, 2], ['arms', 2, 10]], big: null,
     npcs: [
       { x: 13, y: 11, look: 'zhaoyun', who: '趙雲', ev: 'zhaoyun', hide: 'j_zhaoyun' },
-      { x: 17, y: 12, look: 'elder', who: '老翁', say: f => f.l2 ? '橋頭的火光照著逃難的人，一夜走了上萬。姑娘，這是積德啊。' : '虎豹騎一日一夜能追三百里。硬碰硬不行，聽說他們最怕落石。' },
+      { x: 17, y: 12, look: 'elder', who: '老翁', say: f => f.l2 ? '橋頭那一聲大喝，我在這裡都聽見了！鄉親們總算過了河。' : '劉使君不肯丟下百姓，一天只走十幾里。虎豹騎一日一夜能追三百里啊！聽說他們最怕落石。' },
       { x: 9, y: 15, look: 'woman', who: '難民', say: () => '我們從新野走到這裡，鞋都磨穿了。只要東邊的橋還在，就還有路。' },
       { x: 5, y: 15, look: 'man', who: '鐵匠', say: () => '敵兵只剩三成人馬的時候，不妨「勸降」。降卒會編入義勇，可以拿來補兵。' },
     ] },
-  jiangling: { n: '江陵', tier: 3, inn: 45, spawn: [11, 17], ground: ':', song: 'town',
+  jiangling: { n: '漢津', tier: 3, inn: 45, spawn: [11, 17], ground: ':', song: 'town',
     houses: [['arms', 2, 3], ['shop', 2, 10], ['inn', 15, 10], ['muster', 15, 3]], big: [8, 2],
     npcs: [
       { x: 9, y: 9, look: 'huangzhong', who: '黃忠', ev: 'huangzhong', hide: 'j_huangzhong' },
       { x: 13, y: 13, look: 'weiyan', who: '魏延', ev: 'weiyan', hide: 'j_weiyan' },
-      { x: 6, y: 15, look: 'man', who: '船工', say: () => '曹仁的重甲刀砍不動，可是一泡水就走不了路。盾甲兵也是一樣。' },
-      { x: 16, y: 15, look: 'woman', who: '布商', say: f => f.l3 ? '商船又敢靠岸了，這都要謝謝那把火。' : '江陵存著荊州大半的軍糧，難怪曹軍搶著要。' },
+      { x: 6, y: 15, look: 'man', who: '船工', say: () => '盾甲兵刀砍不動，可是一泡水就走不了路。守將文聘倒是怕火，渡口全是木寨。' },
+      { x: 16, y: 15, look: 'woman', who: '布商', say: f => f.l3 ? '關將軍的船隊接走了好多人！聽說都往夏口去了。' : '大家都說關將軍會帶船來接應，可是渡口被曹軍佔住了，船靠不了岸。' },
     ] },
   xiakou: { n: '夏口', tier: 4, inn: 70, spawn: [11, 17], ground: ':', song: 'town', quay: 1,
     houses: [['inn', 2, 4], ['arms', 9, 4], ['shop', 16, 4], ['muster', 2, 11]], big: null,
     npcs: [
+      { x: 9, y: 9, look: 'zhuge', who: '諸葛亮', ev: 'zhuge2' },
       { x: 13, y: 10, look: 'lusu', who: '魯肅', ev: 'lusu' },
       { x: 9, y: 13, look: 'pangtong', who: '龐統', ev: 'pangtong', hide: 'j_pangtong' },
       { x: 17, y: 12, look: 'ganning', who: '甘寧', ev: 'ganning', hide: 'j_ganning' },
@@ -146,26 +152,67 @@ const TOWNS = {
     ] },
 };
 
+// 五場戰役。out：野外戰場；with：首領的副將
 const LAMPS = {
-  l1: { n: '博望臺', zone: 'd1', floors: 1, boss: 'b_xiahoulan', lv: 5, seed: 11 },
-  l2: { n: '長坂臺', zone: 'd2', floors: 2, boss: 'b_caochun', lv: 9, seed: 27 },
-  l3: { n: '江陵臺', zone: 'd3', floors: 2, boss: 'b_caoren', lv: 13, seed: 35 },
-  l4: { n: '漢津臺', zone: 'd4', floors: 2, boss: 'b_wenpin', lv: 17, seed: 48 },
-  wulin: { n: '烏林水寨', zone: 'e', floors: 3, boss: 'b_caocao', lv: 21, seed: 63 },
+  l1: { n: '博望坡', zone: 'd1', floors: 1, boss: 'b_xiahoudun', lv: 5, seed: 11, out: 1, with: [['b_xiahoulan', 3]] },
+  l2: { n: '長坂坡', zone: 'd2', floors: 2, boss: 'b_caochun', lv: 9, seed: 27, out: 1 },
+  l3: { n: '漢津口', zone: 'd3', floors: 2, boss: 'b_wenpin', lv: 13, seed: 35 },
+  l4: { n: '三江口', zone: 'd4', floors: 2, boss: 'b_caimao', lv: 17, seed: 48 },
+  wulin: { n: '赤壁', zone: 'e', floors: 3, boss: 'b_caocao', lv: 21, seed: 63, with: [['guard', 19], ['guard', 19]] },
 };
+const bossTeam = L => { const w = L.with || [], b = [L.boss, L.lv]; return w.length > 1 ? [w[0], b, w[1]] : [b, ...w]; };
 
 // 首領戰前後台詞：[說話者, 文字]
 const BOSS_TEXT = {
-  l1: { pre: [['夏侯蘭', '站住。擅闖軍臺者，依律當斬。'], ['阮青禾', '這座烽臺是給百姓報平安的，不該由你來熄。'], ['夏侯蘭', '……軍令如山。拔刀吧！']],
-    post: [['夏侯蘭', '我讀了半輩子律令，卻忘了律令是為誰而寫。'], ['夏侯蘭', '若不嫌棄敗軍之將，請讓我隨你們走。']], join: 'xiahoulan' },
-  l2: { pre: [['曹純', '一群難民，也敢擋虎豹騎的路？'], ['趙雲', '你們追的是扶老攜幼的百姓，算什麼精銳！'], ['曹純', '哼，踏過去！']],
-    post: [['曹純', '竟有人能停住虎豹騎……撤！'], ['阮青禾', '點火！讓過橋的人看清腳下。']] },
-  l3: { pre: [['曹仁', '我守的城，還沒有人攻破過。'], ['阮青禾', '我不要城。我只要臺上的那把火。'], ['曹仁', '有趣。那就看你爬不爬得上來。']],
-    post: [['曹仁', '好膽色。這座臺讓給你，下回可沒這麼便宜。']] },
-  l4: { pre: [['文聘', '荊州不能保全，我已無顏見故主。至少這條江，我要守住。'], ['阮青禾', '文將軍，江的兩岸都是荊州人。'], ['文聘', '……不必多說，亮兵器！']],
-    post: [['文聘', '風向要變了。去烏林吧，別讓這把火白點。']] },
-  mid: { pre: [['張遼', '能走到這裡，足見不凡。雁門張遼，請賜教。']], post: [['張遼', '痛快！丞相就在前面，能不能過，看你們了。']] },
-  wulin: { pre: [['曹操', '一個送信的小卒，竟把我沿江的烽臺全點亮了。'], ['阮青禾', '送信的人只懂一件事：信要送到，路要讓人走得通。'], ['曹操', '說得好！我平生愛才，可惜你我今日只能有一人看見日出。']],
-    post: [['曹操', '東南風……哈哈哈！天意如此，非戰之罪！'], ['曹操', '小驛卒，我記住你了。往華容道，撤！']] },
+  l1: { pre: [['夏侯惇', '劉備就派這幾個人來攔我？連個像樣的陣仗都沒有！'], ['夏侯蘭', '將軍，此處道路狹窄，兩旁都是枯草，恐怕有詐……'], ['夏侯惇', '怕什麼！全軍壓上！'], ['阮青禾', '諸葛先生算準了，他們真的追進來了。放火！']],
+    post: [['夏侯惇', '火從哪裡來的？！退，快退！'], ['夏侯蘭', '……我勸過將軍的。敗軍之將，任憑處置。'], ['廖化', '聽說你熟知律令，軍中正缺這樣的人。留下來吧。']], join: 'xiahoulan' },
+  l2: { pre: [['曹純', '丞相有令，不許放走劉備一人！虎豹騎，踏過去！'], ['趙雲', '小主人在我懷中。要過去，先問我這桿槍！'], ['阮青禾', '百姓還沒過完橋，我們能多擋一刻是一刻！']],
+    post: [['曹純', '此人是誰？竟在萬軍之中來去自如……'], ['張飛', '燕人張翼德在此！誰敢過橋，與我決一死戰！'], ['阮青禾', '敵軍退了……張將軍這一聲，連河水都像停了。'], ['張飛', '哈哈！橋我拆了，追兵一時過不來。走，俺跟你們一道！']], join: 'zhangfei' },
+  l3: { pre: [['文聘', '荊州不能保全，我已無顏見故主。至少這處渡口，我要守住。'], ['阮青禾', '文將軍，等著上船的，也都是荊州人。'], ['文聘', '……不必多說，亮兵器！']],
+    post: [['文聘', '看，江上來船了。是關雲長的旗號。'], ['文聘', '走吧。我今天什麼也沒看見。']] },
+  l4: { pre: [['蔡瑁', '北軍不習水戰，丞相的水師全仗我一人操練。你們來得正好，拿你們試刀！'], ['阮青禾', '拿故鄉換來的官，坐得安穩嗎？'], ['蔡瑁', '放肆！放箭！']],
+    post: [['蔡瑁', '我的水寨……丞相不會饒了我的……'], ['阮青禾', '沒有他，曹軍的船就只能靠鐵索站穩了。快回報周都督！']] },
+  mid: { pre: [['張遼', '黃蓋的降船剛到，火就起了。果然是詐降！'], ['張遼', '能趁亂殺到這裡，足見不凡。雁門張遼，請賜教。']], post: [['張遼', '痛快！可惜我得先護著丞相走。後會有期！']] },
+  wulin: { pre: [['曹操', '東南風……隆冬時節，竟有東南風。'], ['阮青禾', '江邊的漁夫都知道，冬至前後會颳這陣風。丞相沒有問過他們。'], ['曹操', '好一個小驛卒！我橫槊江上，號稱八十萬眾，倒讓你給上了一課。'], ['曹操', '但我還沒有輸。來吧！']],
+    post: [['曹操', '哈哈哈！勝敗乃兵家常事。天下，還長得很！'], ['曹操', '往華容道，撤！']] },
 };
-if (typeof module !== 'undefined') module.exports = { FORMS, FORM_KEYS, CHARS, SKILLS, WEAPONS, ARMORS, ITEMS, FOES, ZONES, TOWNS, LAMPS, BOSS_TEXT, T };
+// ---------- 戰棋 ----------
+// 兵種：mv 移動力、rg 射程、beats 剋制對象；名稱依 10 / 18 級升階
+const CLASSES = {
+  inf: { n: ['輕步兵', '重步兵', '近衛軍'], mv: 4, rg: 1, beats: 'cav' },
+  cav: { n: ['輕騎兵', '重騎兵', '突騎'], mv: 6, rg: 1, beats: 'arc' },
+  arc: { n: ['弓兵', '弩兵', '連弩兵'], mv: 4, rg: 2, beats: 'inf' },
+  str: { n: ['策士', '軍師', '謀主'], mv: 4, rg: 1, beats: '' },
+  nav: { n: ['水軍', '樓船兵', '錦帆軍'], mv: 5, rg: 1, beats: 'cav' },
+};
+const CLASS_OF = { qinghe: 'inf', liaohua: 'inf', yueying: 'str', xiahoulan: 'inf', zhaoyun: 'cav', zhangfei: 'cav', guanyu: 'cav', huangzhong: 'arc', weiyan: 'inf', pangtong: 'str', ganning: 'nav',
+  soldier: 'inf', archer: 'arc', rider: 'cav', shield: 'inf', mage: 'str', navy: 'nav', guard: 'inf', bandit: 'inf', b_xiahoudun: 'cav', b_xiahoulan: 'inf', b_caochun: 'cav', b_wenpin: 'inf', b_caimao: 'nav', b_caocao: 'cav' };
+// 地形：c 移動消耗（騎兵用 h），d 減傷，burn 可燃
+const TERRAIN = {
+  '.': { n: '平地', c: 1, d: 0 }, _: { n: '道路', c: 1, d: 0 }, ',': { n: '枯草', c: 1, d: .05, burn: 1 }, T: { n: '樹林', c: 2, h: 3, d: .2, burn: .5 }, '^': { n: '山地', c: 3, h: 99, d: .3 },
+  '=': { n: '木橋', c: 1, d: 0 }, d: { n: '船板', c: 1, d: .05, burn: 1 }, v: { n: '村舍', c: 1, d: .2, heal: .15 }, '~': { n: '水面', c: 99, d: 0 }, '#': { n: '寨牆', c: 99, d: 0 }, x: { n: '焦土', c: 1, d: 0 },
+};
+// plans：軍議選項 [文字, 效果, 說明]。效果 fire 開場起火、def 堅守、move 疾行、daze 敵軍混亂、sp 策力
+const TAC = {
+  l1: { turns: 20, goal: '擊破夏侯惇', tip: '枯草會延燒。引敵軍踏進枯草，再用火攻！',
+    map: ['^^^^TTT^^^^^T^^^', '^^TT,,,,,,T..^^^', '^T,,,,T,,,,...^^', '^..,,,,,,T,...T^', 'T.._______....._', '...T,,,,,______.', 'T..,,,,T,,,,..T.', '^T.,,,,,,,T...^^', '^^T..,,T,,,..T^^', '^^^TT.....TT^^^^', '^^^^^TTT^^^^^^^^'],
+    us: [[2, 5], [1, 4], [1, 5], [2, 6], [1, 6], [2, 4], [0, 5]], foes: [['b_xiahoudun', 13, 4], ['b_xiahoulan', 13, 6], ['soldier', 11, 4], ['soldier', 11, 5], ['archer', 12, 3], ['rider', 12, 6]],
+    who: '諸葛亮', ask: '敵軍已進入博望坡。這一仗，你想怎麼打？', plans: [['先放一把火', 'fire', '草叢深處火舌竄起，敵軍前隊大亂！'], ['佯敗誘敵，伏兵堅守', 'def', '全軍伏在林邊，結陣以待。'], ['趁敵未穩，快速突擊', 'move', '全軍輕裝疾行，搶佔先機！']] },
+  l2: { turns: 16, goal: '在村舍尋得阿斗，再護送青禾過橋；或擊破曹純', tip: '走到左邊的村舍尋找阿斗，再讓青禾抵達最右端。', find: [3, 3], exit: [15, 5],
+    map: ['^^TT^^^TT^^~~TT^', '^T....T....~~..^', '^..T.......~~..T', '^..v..TT...~~...', 'T.......T..~~...', '...________==__.', 'T..T..,,...~~...', '^.....,,,T.~~..T', '^T..T..,...~~.T^', '^^....T....~~TT^', '^^^TT^^^TT^~~^^^'],
+    us: [[9, 5], [8, 5], [9, 4], [9, 6], [8, 6], [10, 5], [10, 4]], foes: [['b_caochun', 1, 5], ['rider', 3, 5], ['rider', 2, 7], ['soldier', 4, 2], ['soldier', 5, 6], ['archer', 2, 4], ['archer', 3, 8]],
+    who: '趙雲', ask: '虎豹騎轉眼就到。我們怎麼進去？', plans: [['馬尾綁樹枝，揚塵作疑兵', 'daze', '塵土漫天，敵軍以為大軍埋伏，遲疑不前！'], ['單騎直入，速戰速決', 'move', '馬蹄如雷，眾人直奔村舍！'], ['結陣護民，穩步推進', 'def', '盾牌相連，百姓躲在陣後。']] },
+  l3: { turns: 18, goal: '擊破文聘（第四回合關羽來援）', tip: '寨門只有一處。守到第四回合，關羽就會從水路抵達。', ally: [4, 'guanyu', 8, 8],
+    map: ['^^TTT^^^TTT^^^^^', '^T.....T......T^', '^....T.....#####', 'T..........#...#', '...T..______...#', 'T.,,.......#...#', '^.,,,..T...#####', '......,,........', '..==....==......', '~~==~~~~==~~~~~~', '~~~~~~~~~~~~~~~~'],
+    us: [[2, 7], [1, 7], [3, 7], [2, 8], [3, 8], [1, 8], [0, 7]], foes: [['b_wenpin', 13, 4], ['shield', 11, 4], ['shield', 9, 4], ['archer', 12, 3], ['archer', 12, 5], ['mage', 13, 3], ['soldier', 9, 6], ['soldier', 8, 2]],
+    who: '廖化', ask: '渡口的寨門守得很緊。先做什麼？', plans: [['固守碼頭，等關羽到來', 'def', '全軍背水結陣，靜候江上帆影。'], ['射書勸降，動搖軍心', 'daze', '寨中議論紛紛，守軍士氣動搖！'], ['清點物資，備足策略', 'sp', '月英重整機關，策力大增。']] },
+  l4: { turns: 22, goal: '擊破蔡瑁', tip: '船板也會燃燒。敵方水軍能在水面上行動。',
+    map: ['~~~~~~~~~~~~~~~~', '~~ddd~~~~ddddd~~', '~~ddd~~~~ddddd~~', '~~~d~~dd~~~d~~~~', '..~d==dd====d~~~', '...d~~dd~~~~d~~~', '..dd==dd==dddd~~', '....~~~d~~dddd~~', 'T...====d==dddd~', '^T..~~~~~~~dd~~~', '^^TT~~~~~~~~~~~~'],
+    us: [[2, 6], [1, 6], [1, 5], [2, 7], [1, 7], [2, 8], [3, 7]], foes: [['b_caimao', 11, 1], ['navy', 10, 2], ['navy', 12, 6], ['navy', 11, 7], ['archer', 12, 2], ['archer', 13, 7], ['shield', 7, 4], ['mage', 12, 7]],
+    who: '魯肅', ask: '曹軍水寨就在眼前，從何處下手？', plans: [['小船夜渡，先燒前船', 'fire', '夜色中一點火星，前船已陷入火海！'], ['擂鼓佯攻，擾亂敵陣', 'daze', '鼓聲四起，敵軍不知主力何在！'], ['順流而下，一鼓作氣', 'move', '江水送船，全軍疾進！']] },
+  wulin: { turns: 24, goal: '擊破曹操', tip: '第三回合起颳東南風，火勢會朝左上方猛烈延燒。', wind: 3,
+    map: ['~~~~~~~~~^^^^^^^', '~~dddd~~~..####^', '~~dddd===..#..#^', '~~~dd~~~d..#..#^', '..=dd====......^', '..=dd~~dd..T...^', '..~ddd=dd...T..^', '...~dd~dd==...T^', '....===dd~~..T^^', '^T..~~~~~~~~.^^^', '^^TT~~~~~~~~~^^^'],
+    us: [[1, 7], [2, 7], [1, 6], [2, 8], [1, 5], [3, 8], [0, 6]], foes: [['b_caocao', 12, 2], ['guard', 12, 4], ['guard', 13, 3], ['guard', 8, 6], ['navy', 4, 4], ['navy', 4, 2], ['archer', 7, 5], ['archer', 10, 3], ['mage', 11, 5], ['rider', 12, 7]],
+    who: '諸葛亮', ask: '黃蓋的船已出發。最後一計，由你決定。', plans: [['火船先行，焚其連環', 'fire', '火船撞上連環船，烈焰沖天！'], ['虛張旗幟，疑兵四起', 'daze', '兩岸旌旗無數，曹軍進退失據！'], ['備足火油與箭矢', 'sp', '各隊備齊物資，策力大增。']] },
+};
+if (typeof module !== 'undefined') module.exports = { FORMS, FORM_KEYS, CHARS, SKILLS, WEAPONS, ARMORS, ITEMS, FOES, ZONES, TOWNS, LAMPS, bossTeam, BOSS_TEXT, T, CLASSES, CLASS_OF, TERRAIN, TAC };

@@ -1,4 +1,4 @@
-// node retro/test/check.js：檢查地圖連通性，並以自動戰鬥模擬整個流程的難度
+// node retro/test/check.js：檢查地圖連通性，並以自動戰鬥模擬一般遇敵的難度（五場決戰見 tactics.js）
 Object.assign(globalThis, require('../js/data.js'), require('../js/maps.js')); const R = require('../js/rules.js'); globalThis.R = R;
 const assert = require('assert');
 function reach(m, s, open = new Set()) {
@@ -42,7 +42,7 @@ for (let i = 0; i < N; i++) {
     if (z === 'c') p.party[1] = { id: 'huangzhong', w: 2, a: 2 }; const s = stat[l] ??= { lv: 0, die: 0, fights: 0, boss: 0, turns: 0, gold: 0 };
     const run = (zn, cnt) => { for (let j = 0; j < cnt; j++) { const Z = ZONES[zn], g = Z.g[Math.random() * Z.g.length | 0]; if (!fight(p, g.map(f => [f, Z.lv + (Math.random() * 2 | 0)]), 0)[0]) { s.die++; rest(p); } s.fights++; if (Math.min(...p.party.map(x => x.tp / R.maxTp(x.id, p.lv))) < .4) { rest(p); } } };
     run(z, n1); for (const x of p.party) { if (x.w <= ti) x.w = Math.min(5, ti + 1); if (x.a <= ti) x.a = Math.min(5, ti + 1); } rest(p); p.herb = 4;
-    run(d, n2); rest(p); s.lv += p.lv; s.gold += p.gold; const B = LAMPS[l]; let win, t; [win, t] = fight(p, l === 'wulin' ? [['guard', 19], [B.boss, B.lv], ['guard', 19]] : [[B.boss, B.lv]], 1); s.boss += win; s.turns += t; rest(p);
+    run(d, n2); rest(p); s.lv += p.lv; s.gold += p.gold; const B = LAMPS[l]; let win, t; [win, t] = fight(p, bossTeam(B), 1); s.boss += win; s.turns += t; rest(p);
   });
 }
-for (const l in stat) { const s = stat[l]; console.log(LAMPS[l].n, '首領前等級', (s.lv / N).toFixed(1), '小戰敗率', (100 * s.die / s.fights).toFixed(1) + '%', '首領勝率', (100 * s.boss / N).toFixed(0) + '%', '回合', (s.turns / N).toFixed(1), '累計金', s.gold / N | 0); }
+for (const l in stat) { const s = stat[l]; console.log(LAMPS[l].n, '決戰前等級', (s.lv / N).toFixed(1), '小戰敗率', (100 * s.die / s.fights).toFixed(1) + '%', '累計金', s.gold / N | 0); }

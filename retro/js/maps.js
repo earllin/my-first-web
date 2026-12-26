@@ -8,8 +8,8 @@ function rng(seed) {
 }
 const SOLID = new Set(['T', '^', '~', 'R', 'r', 'W', 'w', '#', 'B', 'G', 'P', 'F', 'C', 'c', 'S', 'b', 'x', 'h', 'K']);
 
-// 圖磚代號：. 草地 , 稻田 : 石板 _ 道路 = 橋 T 樹 ^ 山 ~ 水 t 城鎮 l 烽臺 G 關卡
-//           R/r 屋頂 W 牆 D 門 S 招牌 F 圍籬 P 柱 # 臺壁 f 臺內地面 > 上樓 < 下樓 C 寶箱 B 火盆
+// 圖磚代號：. 草地 , 稻田 : 石板 _ 道路 = 橋 T 樹 ^ 山 ~ 水 t 城鎮 l 戰場 G 關卡
+//           R/r 屋頂 W 牆 D 門 S 招牌 F 圍籬 P 柱 # 牆或山林 f 地面 > 上樓 < 下樓 C 寶箱 B 帥旗
 function buildWorld() {
   const W = 64, H = 56, r = rng(208), g = Array.from({ length: H }, () => Array(W).fill('.'));
   const N = Array.from({ length: 13 }, () => Array.from({ length: 14 }, r));
@@ -69,7 +69,7 @@ function buildTown(id) {
   return { id, w: W, h: H, g, doors, npcs: t.npcs, song: t.song, town: 1, spawn: t.spawn };
 }
 
-// 烽臺樓層：2 格寬通道的迷宮，另開部分環路；最頂層為首領廳
+// 戰場各陣：2 格寬通道的迷宮，另開部分環路；最頂層為首領廳
 function buildFloor(lamp, fl) {
   const L = LAMPS[lamp], id = lamp + ':' + fl;
   if (fl === L.floors) {
@@ -77,7 +77,7 @@ function buildFloor(lamp, fl) {
     for (const [x, y] of [[3, 4], [11, 4], [3, 8], [11, 8]]) g[y][x] = 'P';
     for (let x = 1; x < W - 1; x++) if (x !== 7) g[6][x] = '#';
     g[3][7] = 'B'; g[12][7] = '<';
-    return { id, w: W, h: H, g, start: [7, 11], boss: [7, 6], chests: {}, zone: () => null, song: 'tower', dark: 1 };
+    return { id, w: W, h: H, g, start: [7, 11], boss: [7, 6], chests: {}, zone: () => null, song: 'tower', dark: !L.out };
   }
   const CW = 7, CH = 6, W = CW * 3 + 1, H = CH * 3 + 2, r = rng(L.seed * 13 + fl), g = Array.from({ length: H }, () => Array(W).fill('#'));
   const X = c => c * 3 + 1, Y = c => c * 3 + 2, key = (x, y) => y * CW + x, adj = {}, seen = new Set();
@@ -102,7 +102,7 @@ function buildFloor(lamp, fl) {
   const loot = [['w', tier], ['i', 'banner'], ['g', 60 * tier * tier + 40], ['i', 'scroll'], ['a', tier], ['i', 'oil']];
   dead.forEach((k, i) => { const [x, y] = at(k); g[y][x] = 'C'; chests[x + ',' + y] = loot[(i + fl * 2) % 6]; });
   const [gx, gy] = at(goal), [sx, sy] = at(key(...s0)); g[gy][gx] = '>'; g[sy + 1][sx] = '<';
-  const m = { id, w: W, h: H, g, start: [sx + 1, sy + 1], up: [gx, gy], chests, zone: () => L.zone, song: 'tower', dark: 1 };
+  const m = { id, w: W, h: H, g, start: [sx + 1, sy + 1], up: [gx, gy], chests, zone: () => L.zone, song: 'tower', dark: !L.out };
   if (lamp === 'wulin' && fl === 2) { m.mid = [gx, gy]; }
   return m;
 }

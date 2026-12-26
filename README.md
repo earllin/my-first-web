@@ -18,4 +18,4 @@
 
 ## 另一款遊戲
 
-[`retro/`](retro/README.md)：《烽燈行》，原創的復古點陣三國 RPG，開啟 `retro/index.html` 遊玩。
+[`retro/`](retro/README.md)：《赤壁行》，原創的復古點陣三國 RPG，開啟 `retro/index.html` 遊玩。

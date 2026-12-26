@@ -16,7 +16,7 @@ const R = {
   foe(id, lv) {
     const f = FOES[id], k = f.k, max = Math.round((180 + 74 * lv) * k * (f.hp || 1));
     return { id, side: 1, n: f.n, look: f.look, lv, max, tp: max, str: R.stat(k * .92, lv), int: R.stat(k * .8, lv), agi: R.stat(f.agi, lv), atk: (2 + lv * 2.0) * k, def: (1 + lv * 1.05) * (f.def || 1),
-      hum: f.hum, boss: f.boss, weak: f.weak, cast: f.cast, st: {}, sk: [], xp: Math.round((8 + 4 * lv) * k * (f.boss ? 7 : 1)), gold: Math.round((9 + 2.3 * lv) * k * (f.boss ? 6 : f.hum ? 1 : .6)) };
+      hum: f.hum || f.noble, noble: f.noble, boss: f.boss, weak: f.weak, cast: f.cast, st: {}, sk: [], xp: Math.round((8 + 4 * lv) * k * (f.boss ? 7 : 1)), gold: Math.round((9 + 2.3 * lv) * k * (f.boss ? 6 : f.hum ? 1 : .6)) };
   },
   battle: (allies, foes, form, sp) => ({ a: allies, f: foes, form: [form, FORM_KEYS[R.rand() * 3 | 0]], sp, round: 1, vol: 0 }),
   edge(b, side) { // 陣形：1 優勢、-1 劣勢、0 平手
@@ -51,7 +51,7 @@ const R = {
     }
     if (cmd.k === 'persuade') {
       to ??= foes[0]; ev.push({ t: 'atk', soft: 1, from: u, to, m: u.n + '向' + to.n + '喊話勸降' });
-      if (to.boss || !to.hum) { ev.push({ t: 'msg', m: to.boss ? to.n + '不為所動' : '……野獸聽不懂' }); return ev; }
+      if (to.boss || to.noble || !to.hum) { ev.push({ t: 'msg', m: to.hum || to.boss ? to.n + '不為所動' : '……野獸聽不懂' }); return ev; }
       const p = to.tp / to.max > .5 ? .06 : Math.min(.9, .3 + (.5 - to.tp / to.max) * 1.3 + (u.int - to.int) / 120);
       if (R.rand() < p) { const n = to.tp; to.tp = 0; to.surr = 1; b.vol += n; ev.push({ t: 'surr', to, d: n, m: to.n + '放下兵器，' + n + '人歸降！' }); }
       else ev.push({ t: 'msg', m: to.n + '拒絕投降' });

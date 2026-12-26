@@ -2,8 +2,8 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<title>烽燈行</title>
-<meta name="claude:search" content="烽燈行是一款原創的復古點陣角色扮演遊戲。玩家扮演荊州驛卒阮青禾，在三國赤壁前夕行走大地圖、招募趙雲與黃忠等武將，以兵力、陣形相剋、計策和勸降進行回合制戰鬥，逐一點亮沿江烽臺。八位元風格畫面鋪滿整個視窗，支援鍵盤與觸控，類型接近紅白機時代的三國 RPG。">
+<title>赤壁行</title>
+<meta name="claude:search" content="赤壁行是一款原創的復古點陣角色扮演遊戲。玩家扮演荊州驛卒阮青禾，從博望坡一路打到赤壁，行走大地圖、招募趙雲、張飛與黃忠等武將，以兵力、陣形相剋、計策和勸降進行回合制戰鬥；五場大戰是格子戰棋，有兵種相剋、火勢蔓延、軍議與單挑，依序打贏博望坡、長坂坡、漢津口、三江口與赤壁五場戰役。八位元風格畫面鋪滿整個視窗，支援鍵盤與觸控，類型接近紅白機時代的三國 RPG。">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 @font-face{font-family:FusionPixel;src:url(fonts/fusion-pixel-12px-tc.woff2) format("woff2");font-display:swap}
@@ -31,7 +31,7 @@ button:focus-visible{outline:3px solid #fff3d6;outline-offset:3px}
 </head>
 <body>
 <main>
-  <canvas id="screen" width="768" height="672" aria-label="烽燈行遊戲畫面"></canvas>
+  <canvas id="screen" width="768" height="672" aria-label="赤壁行遊戲畫面"></canvas>
   <div id="pad" role="group" aria-label="方向鍵"><i></i><i></i><b class="u"></b><b class="d"></b><b class="l"></b><b class="r"></b></div>
   <div class="ab"><button id="btn-b" aria-label="取消或開啟選單">選單</button><button id="btn-a" aria-label="確定或調查">確定</button></div>
 </main>
@@ -40,6 +40,8 @@ button:focus-visible{outline:3px solid #fff3d6;outline-offset:3px}
 <script src="js/rules.js"></script>
 <script src="js/art.js"></script>
 <script src="js/sound.js"></script>
+<script src="js/tactics.js"></script>
+<script src="js/tacui.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

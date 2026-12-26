@@ -84,7 +84,7 @@ const npcAt = (x, y) => M.npcs?.find(n => n.x === x && n.y === y && !(n.hide && 
 const bossHere = () => M.boss && !G.flags[G.map.split(':')[0]] ? M.boss : null;
 const solid = (x, y) => { const c = at(x, y), b = bossHere(); return !c || SOLID.has(c) || !!npcAt(x, y) || (b && b[0] === x && b[1] === y); };
 function enter(id, x, y, dir) { G.map = id; M = getMap(id); G.x = x ?? M.start?.[0] ?? M.spawn[0]; G.y = y ?? M.start?.[1] ?? M.spawn[1]; if (dir) G.dir = dir; mv = null; trail = []; Snd.play(M.song); if (TOWNS[id]) G.last = id; }
-async function travel(id, x, y, dir) { Snd.fx('step'); await fadeTo(1); enter(id, x, y, dir); save(); await fadeTo(0); const n = TOWNS[id]?.n || (id.includes(':') && LAMPS[id.split(':')[0]].n + (M.boss ? '　臺頂' : '　第 ' + (+id.split(':')[1] + 1) + ' 層')); if (n) toast(n); }
+async function travel(id, x, y, dir) { Snd.fx('step'); await fadeTo(1); enter(id, x, y, dir); save(); await fadeTo(0); const n = TOWNS[id]?.n || (id.includes(':') && LAMPS[id.split(':')[0]].n + (M.boss ? '　敵軍本陣' : '　第 ' + (+id.split(':')[1] + 1) + ' 陣')); if (n) toast(n); }
 let toastT = 0, toastS = ''; const toast = s => { toastS = s; toastT = 110; };
 function moveField() {
   if (scene !== 'field') return;
@@ -95,7 +95,7 @@ function moveField() {
 async function onStep() {
   const c = at(G.x, G.y), lamp = G.map.split(':')[0]; G.steps++;
   if (G.map === 'world') {
-    if (c === 't' || c === 'l') { const k = Object.keys(M.poi).find(k => M.poi[k][0] === G.x && M.poi[k][1] === G.y); if (c === 'l' && G.flags[k]) { if (!await ask(LAMPS[k].n + '的烽火正燃燒著。要再進去嗎？', '進入', '離開')) return; } return travel(LAMPS[k] ? k + ':0' : k, null, null, 'up'); }
+    if (c === 't' || c === 'l') { const k = Object.keys(M.poi).find(k => M.poi[k][0] === G.x && M.poi[k][1] === G.y); if (c === 'l' && G.flags[k]) { if (!await ask(LAMPS[k].n + '之戰已經獲勝。要再進去嗎？', '進入', '離開')) return; } return travel(LAMPS[k] ? k + ':0' : k, null, null, 'up'); }
   } else if (M.town) {
     if (c === 'E') { if (!G.flags.start) { G.y--; return say('守卒', '諸葛先生在廣場等你，先去見他吧。', 'guard'); } const [x, y] = getMap('world').poi[G.map]; return travel('world', x, y, 'down'); }
     if (c === 'D') { const t = M.doors[G.x + ',' + G.y]; await ({ inn, shop, arms, muster })[t](); G.y++; G.dir = 'down'; save(); }
@@ -111,32 +111,32 @@ async function onStep() {
 async function interact() {
   const [i, j] = DIR[G.dir], x = G.x + i, y = G.y + j, c = at(x, y), n = npcAt(x, y), lamp = G.map.split(':')[0], b = bossHere();
   if (n) { n.face = { up: 'down', down: 'up', left: 'right', right: 'left' }[G.dir]; if (n.ev) await EV[n.ev](n); else await say(n.who, n.say(G.flags), n.look); return; }
-  if (b && b[0] === x && b[1] === y) { const L = LAMPS[lamp]; if (await bossFight(lamp, lamp === 'wulin' ? [['guard', 19], [L.boss, L.lv], ['guard', 19]] : [[L.boss, L.lv]])) await lightLamp(lamp); return; }
+  if (b && b[0] === x && b[1] === y) { const L = LAMPS[lamp]; if (await bossFight(lamp, bossTeam(L))) await lightLamp(lamp); return; }
   if (c === 'C') { const k = G.map + '/' + x + ',' + y; if (G.opened[k]) return say('', '空的。'); G.opened[k] = 1; Snd.fx('chest'); const [t, v] = M.chests[x + ',' + y]; if (t === 'i') { give(v, 2); return notice(`獲得「${ITEMS[v].n}」兩份！`); } if (t === 'g') { G.gold += v; return notice(`獲得 ${v} 金！`); } await notice(`獲得「${(t === 'w' ? WEAPONS : ARMORS)[v].n}」！`); return equip(t, v, true); }
-  if (c === 'B') return say('', G.flags[lamp] ? '烽火熊熊燃燒，遠方也有光回應。' : '冰冷的火盆，積著厚厚的灰。');
-  if (c === 'G') return say('曹軍哨兵', { 14: '此橋通往烏林水寨，閒人止步！' }[y] || '前方戒嚴！烽臺未明，誰也不准過！', 'guard').then(() => say('', '（點亮這一帶的烽臺，也許就能通過。）'));
+  if (c === 'B') return say('', G.flags[lamp] ? '我軍的旗幟迎風飄揚。' : '曹軍的帥旗。先擊退守將再說！');
+  if (c === 'G') return say('曹軍哨兵', { 14: '此橋通往赤壁江岸，閒人止步！' }[y] || '前方戒嚴！沒有軍令，誰也不准過！', 'guard').then(() => say('', '（打贏這一帶的戰役，守軍也許就會撤走。）'));
   if (c === 'S') { const t = M.doors[(x - 1) + ',' + y]; return say('', '招牌寫著「' + SHOPN[t] + '」。'); }
   if (c === 'c') return say('', '一口老井，水很清涼。');
 }
 async function lightLamp(k) {
-  G.flags[k] = 1; if (k === 'wulin') return ending(); Snd.fx('fire'); shake = 6; await sleep(700); await say('', `阮青禾舉起火種，${LAMPS[k].n}的烽火沖天而起！`); if (BOSS_TEXT[k].join) await join(BOSS_TEXT[k].join); rest(); await chain();
-  await say('', { l1: '南方的關口開放了。順著大路南下，前往當陽！', l2: '東邊的長橋可以通行了。過江之後，便是江陵！', l3: '北面的關隘已經放行。往北走，夏口的盟軍在等著！', l4: '四座烽臺齊明。通往烏林水寨的橋，就在夏口的西方！' }[k]); const [x, y] = getMap('world').poi[k]; await travel('world', x, y, 'down');
+  G.flags[k] = 1; if (k === 'wulin') return ending(); Snd.fx('level'); shake = 6; await sleep(500); await say('', { l1: '博望坡大捷！枯草遇火，曹軍前鋒潰散三十里。', l2: '長坂坡一役，趙雲救回幼主，張飛喝退追兵。百姓的隊伍，終於過了河。', l3: '漢津口奪下了！關羽的船隊靠岸，接走一批又一批的軍民。', l4: '三江口水戰告捷！曹操痛失熟習水戰的將領，北軍更加依賴連環船了。' }[k]); if (BOSS_TEXT[k].join) await join(BOSS_TEXT[k].join); rest(); await chain();
+  await say('', { l1: '然而曹操親率大軍南下，荊州牧劉琮不戰而降。劉備帶著百姓南撤，南邊的關口已開，趕往當陽！', l2: '東邊的長橋可以通行了。往漢津去，與關羽的水軍會合！', l3: '北面的關隘已經放行。諸葛亮先到了夏口，正與江東使者商議結盟！', l4: '決戰的時刻到了。通往赤壁的橋，就在夏口的西方！' }[k]); const [x, y] = getMap('world').poi[k]; await travel('world', x, y, 'down');
 }
-async function bossFight(k, foes) { for (const [w, t] of BOSS_TEXT[k].pre) await say(w, t); const ok = await battle(foes, true); if (ok) { G.flags[k === 'mid' ? 'mid' : 'x'] = 1; for (const [w, t] of BOSS_TEXT[k].post) await say(w, t); } return ok; }
+async function bossFight(k, foes) { for (const [w, t] of BOSS_TEXT[k].pre) await say(w, t); const ok = TAC[k] ? await tacBattle(k) : await battle(foes, true); if (ok) { G.flags[k === 'mid' ? 'mid' : 'x'] = 1; for (const [w, t] of BOSS_TEXT[k].post) await say(w, t); } return ok; }
 
 const EV = {
   async zhuge() {
     const f = G.flags, s = m => say('諸葛亮', m, 'zhuge');
-    if (!f.start) { await s(['青禾，你來了。曹操大軍南下，荊州已降，沿江四座烽臺一夜之間全數熄滅。', '烽火斷了，江東的盟軍便不知我們還在；逃難的百姓，也不知該往何處去。']); await say('阮青禾', '送信是我的本分。先生要我把什麼送過去？'); await s(['這盞火種。帶著它重新點亮博望、長坂、江陵、漢津四臺，再與江東會師烏林。', '內子月英擅長機關與醫術，讓她與你同行。村裡的廖化也是條好漢，不妨邀他一道。']); f.start = 1; await join('yueying'); G.gold += 100; give('herb', 2); return notice('獲得 100 金與金創藥兩份！'); }
-    if (!f.l1) return s('博望臺在東北方。先把兵力補滿、備足軍糧，找廖化同行再出發。記住，攻擊的威力取決於剩下多少兵力。');
-    if (!f.l4) return s(f.l1 && !f.l2 ? '博望臺的光，我在這裡就看見了。南邊的關口已經打開，往當陽去吧。' : '每亮一盞，人心就穩一分。敵將各有所懼，善用火、水、石三計。');
-    return s('萬事俱備。烏林的船以鐵索相連——你明白該怎麼做。');
+    if (!f.start) { await s(['青禾，來得正好。夏侯惇領大軍直撲新野，前鋒已近博望坡。', '我軍兵少，不可硬拚。博望坡道路狹窄、草木叢生，正好用火。']); await say('阮青禾', '我只是個送信的驛卒，先生要我送什麼？'); await s(['送一道軍令，也送一把火。你熟悉那裡每一條小路，由你領隊誘敵，最合適不過。', '內子月英通曉機關與醫術，讓她與你同行。村裡的廖化也是條好漢，不妨邀他一道。']); await say('阮青禾', '我送信三年，從沒誤過時辰。這道軍令，也一定送到。'); f.start = 1; await join('yueying'); G.gold += 100; give('herb', 2); return notice('獲得 100 金與金創藥兩份！'); }
+    if (!f.l1) return s('博望坡在東北方。先把兵力補滿、備足軍糧，找廖化同行再出發。記住，攻擊的威力取決於剩下多少兵力，而夏侯惇的弱點是火。');
+    return s('博望坡這一仗打得漂亮。但曹操的主力已到，新野守不住了。我護送百姓先走，你從南邊的關口趕往當陽，接應斷後的趙雲。');
   },
+  async zhuge2() { const f = G.flags; return say('諸葛亮', !f.l4 ? ['你從漢津平安脫身，太好了。我正要過江，去說動孫權。', '曹操降了荊州水軍，由蔡瑁操練。先破三江口的水寨，此戰才有勝算。'] : ['周都督與我各在掌心寫了一個字，攤開一看，都是「火」。', '黃蓋已去詐降，龐統獻了連環計。萬事俱備，只等東南風起。去吧！'], 'zhuge'); },
   async liaohua() { await say('廖化', '我做過山賊，也當過逃兵。這回，我想護著人往前走。'); if (await ask('讓廖化加入隊伍嗎？')) await join('liaohua'); },
-  async zhaoyun() { await say('趙雲', ['虎豹騎就在東南的長坂臺，百姓的隊伍被截成了兩段。', '常山趙子龍，願與你同去。多一桿槍，就能多救幾個人。']); await join('zhaoyun'); },
-  async huangzhong() { await say('黃忠', ['小姑娘，別看我鬍子白了。這張弓，營裡還沒幾個人拉得開。', '老夫守了半輩子城，臨老倒想看看烽火全亮是什麼樣子。']); if (await ask('讓黃忠加入隊伍嗎？')) await join('huangzhong'); },
-  async weiyan() { await say('魏延', '想要我帶路？先打贏我再說！我只跟著比我強的人。'); if (!await ask('接受魏延的挑戰嗎？', '應戰', '改天')) return; if (await battle([['b_weiyan', 11]], true)) { await say('魏延', '痛快！說話算話，這條命借你用。'); await join('weiyan'); } },
-  async lusu() { const f = G.flags; if (!f.lusu) { await say('魯肅', ['看見江陵的火光，我家都督才肯信北岸還有人在撐。你們辛苦了！', '還差漢津一臺，就在北邊。這些軍資請收下，算是江東的一點心意。'], 'lusu'); f.lusu = 1; G.gold += 500; give('banner', 2); give('oil', 2); return notice('獲得 500 金、聚義旗與猛火油各兩份！'); } await say('魯肅', f.l4 ? '四臺齊明，西邊的橋也搶下來了。烏林就看你們的火了！' : '漢津臺在正北方，守將文聘熟知水性，要用火才制得住他。', 'lusu'); },
+  async zhaoyun() { await say('趙雲', ['曹軍追得太快，隊伍在長坂坡被衝散了。小主人阿斗還在亂軍之中。', '我正要殺回去找。你認得路？好，常山趙子龍，與你同去！']); await join('zhaoyun'); },
+  async huangzhong() { await say('黃忠', ['小姑娘，別看我鬍子白了。這張弓，營裡還沒幾個人拉得開。', '老夫守了半輩子城，臨老倒想打一場痛快的仗。']); if (await ask('讓黃忠加入隊伍嗎？')) await join('huangzhong'); },
+  async weiyan() { await say('魏延', '想搶渡口，缺個先鋒吧？先打贏我再說！我只跟著比我強的人。'); if (!await ask('接受魏延的挑戰嗎？', '應戰', '改天')) return; if (await battle([['b_weiyan', 11]], true)) { await say('魏延', '痛快！說話算話，這條命借你用。'); await join('weiyan'); } },
+  async lusu() { const f = G.flags; if (!f.lusu) { await say('魯肅', ['在下魯肅，奉吳侯之命而來。孫劉兩家若能聯手，曹操不足為懼！', '不過，得先拔掉北邊三江口的曹軍水寨。這些軍資請收下，算是江東的一點心意。'], 'lusu'); f.lusu = 1; G.gold += 500; give('banner', 2); give('oil', 2); return notice('獲得 500 金、聚義旗與猛火油各兩份！'); } await say('魯肅', f.l4 ? '周都督已經點齊火船，西邊的橋也搶下來了。赤壁見！' : '三江口在正北方，守將蔡瑁熟知水性，要用火才制得住他。', 'lusu'); },
   async pangtong() { await say('龐統', '我這人懶，只跟聽得懂話的人走。考你一題：北軍不慣風浪，把戰船全用鐵索連起來了。你說，該用什麼破它？'); const i = await choose([{ t: '決水淹船' }, { t: '順風放火' }, { t: '投石碎船' }], { x: 130, y: 90, w: 118, must: 1 }); if (i !== 1) return say('龐統', '嗯……再想想。船連在一起，最怕的是什麼會傳開？'); await say('龐統', '哈哈，正是！那鐵索說不定還是我勸他們連的呢。走吧。'); await join('pangtong'); },
   async ganning() { await say('甘寧', '這條江上誰不認得我的錦帆？要我開路可以，先請弟兄們喝一頓酒，四百金！'); if (!await ask('付出 400 金嗎？', '請客', '下次吧')) return; if (G.gold < 400) return say('甘寧', '錢不夠？那就去多打幾仗再來！'); G.gold -= 400; await say('甘寧', '爽快！聽見鈴聲，就知道是我到了。'); await join('ganning'); },
 };
@@ -177,7 +177,7 @@ async function menu() {
   }
   close(w);
 }
-async function officers() { const all = [...G.party, ...G.bench]; await choose(all.map(p => ({ t: CHARS[p.id].n })), { x: 4, y: 4, w: 86, title: '武將', side: (_, i) => { const p = all[i], c = CHARS[p.id], u = R.hero(p, G.lv); panel(92, 4, 160, 180); rect(99, 10, 50, 50, C.edge2); cx.drawImage(Art.portrait(c.look), 100, 11); text(c.n, 156, 11, C.hot); text(c.t, 156, 27, C.dim); text('兵 ' + p.tp, 156, 44); [['武力', u.str], ['智力', u.int], ['敏捷', u.agi], ['攻擊', u.atk], ['防禦', u.def]].forEach(([a, b], j) => { const x = 101 + (j % 2) * 76, y = 66 + (j >> 1) * 15; text(a, x, y, C.dim); text(Math.round(b) + '', x + 62, y, C.txt, 'right'); }); c.sk.slice(0, 5).forEach(([k, l], j) => { const y = 113 + (j >> 1) * 15 * 1, x = 101 + (j % 2) * 76; const ok = l <= G.lv; text(SKILLS[k].n, x, y, ok ? C.good : C.dim); if (!ok) text(l + '級', x + 66, y, C.dim, 'right'); }); text(WEAPONS[p.w].n + '　' + ARMORS[p.a].n, 101, 165, C.edge); } }); }
+async function officers() { const all = [...G.party, ...G.bench]; await choose(all.map(p => ({ t: CHARS[p.id].n })), { x: 4, y: 4, w: 86, title: '武將', side: (_, i) => { const p = all[i], c = CHARS[p.id], u = R.hero(p, G.lv); panel(92, 4, 160, 180); rect(99, 10, 50, 50, C.edge2); cx.drawImage(Art.portrait(c.look), 100, 11); text(c.n, 156, 11, C.hot); text(c.t, 156, 27, C.dim); text(CLASSES[CLASS_OF[p.id]].n[G.lv >= 18 ? 2 : G.lv >= 10 ? 1 : 0], 246, 44, C.edge, 'right'); text('' + p.tp, 156, 44); [['武力', u.str], ['智力', u.int], ['敏捷', u.agi], ['攻擊', u.atk], ['防禦', u.def]].forEach(([a, b], j) => { const x = 101 + (j % 2) * 76, y = 66 + (j >> 1) * 15; text(a, x, y, C.dim); text(Math.round(b) + '', x + 62, y, C.txt, 'right'); }); c.sk.slice(0, 5).forEach(([k, l], j) => { const y = 113 + (j >> 1) * 15 * 1, x = 101 + (j % 2) * 76; const ok = l <= G.lv; text(SKILLS[k].n, x, y, ok ? C.good : C.dim); if (!ok) text(l + '級', x + 66, y, C.dim, 'right'); }); text(WEAPONS[p.w].n + '　' + ARMORS[p.a].n, 101, 165, C.edge); } }); }
 const pick = async t => choose(G.party.map(p => ({ t: CHARS[p.id].n, r: p.tp + '/' + maxTp(p) })), { x: 60, y: 60, w: 180, title: t });
 async function bag() {
   for (;;) { const ks = Object.keys(G.items).filter(k => G.items[k] > 0); if (!ks.length) { await notice('行囊空空如也。'); return; }
@@ -188,10 +188,10 @@ async function bag() {
 async function fieldSkill() { for (;;) { const L = G.party.flatMap(p => CHARS[p.id].sk.filter(([k, l]) => l <= G.lv && SKILLS[k].k === 'heal').map(([k]) => ({ t: CHARS[p.id].n + '・' + SKILLS[k].n, r: SKILLS[k].c, k, p, off: SKILLS[k].c > G.sp }))); if (!L.length) return notice('沒有能在行軍時施展的計策。'); const i = await choose(L, { x: 30, y: 30, w: 170, title: '策力 ' + G.sp }); if (i < 0) return; const s = SKILLS[L[i].k], u = R.hero(L[i].p, G.lv); const j = s.all ? 0 : await pick('整頓哪一隊？'); if (j < 0) continue; G.sp -= s.c; for (const p of s.all ? G.party : [G.party[j]]) p.tp = Math.min(maxTp(p), Math.round(p.tp + maxTp(p) * s.p + u.int * 2)); Snd.fx('heal'); } }
 async function roster() { if (!G.bench.length) return notice('目前沒有待命的武將。'); const i = await choose(G.bench.map(p => ({ t: CHARS[p.id].n, r: p.tp })), { x: 20, y: 40, w: 130, title: '調誰上陣？' }); if (i < 0) return; if (G.party.length < 5) { G.party.push(G.bench.splice(i, 1)[0]); return; } const j = await choose(G.party.map(p => ({ t: CHARS[p.id].n, r: p.tp, off: p.id === 'qinghe' })), { x: 110, y: 40, w: 130, idx: 1, title: '換下誰？' }); if (j < 0) return; [G.party[j], G.bench[i]] = [G.bench[i], G.party[j]]; Snd.fx('buff'); }
 
-// 輿圖：顯示四臺烽火的進度
+// 輿圖：顯示各場戰役的進度
 async function chain(plain) {
   const W = getMap('world'), col = { '^': '#7d6a5c', '~': '#2d7d86', T: '#7f8a3e', ',': '#c9a840', _: '#e2bd80', '=': '#a8733f' }, img = Art.make(64, 56, ({ p }) => W.g.forEach((r, y) => r.forEach((c, x) => p(x, y, col[c] || '#b3ab55'))));
-  const w = open(() => { rect(-OX, 0, FW, VH, '#31222a'); rect(29, 17, 198, 174, C.edge2); cx.drawImage(img, 32, 20, 192, 168); for (const [k, [x, y]] of Object.entries(W.poi)) { const X = 32 + x * 3, Y = 20 + y * 3; if (LAMPS[k]) { rect(X - 2, Y - 1, 7, 6, INK); if (G.flags[k]) cx.drawImage(Art.flame(tick >> 3), X - 5, Y - 13); } else rect(X - 2, Y - 2, 7, 7, '#b5402a'); shadow((LAMPS[k] || TOWNS[k]).n, X + 1, Y + 6, LAMPS[k] ? (G.flags[k] ? '#ffc86a' : '#d8ccc0') : '#fff', 'center'); } if (G.map === 'world' && tick % 30 < 20) { rect(32 + G.x * 3 - 1, 20 + G.y * 3 - 1, 5, 5, '#fff'); } text('荊州輿圖', 128, 2, C.edge, 'center'); const n = ['l1', 'l2', 'l3', 'l4'].filter(k => G.flags[k]).length; text(`烽臺已明 ${n} / 4`, 128, 202, C.hot, 'center'); });
+  const w = open(() => { rect(-OX, 0, FW, VH, '#31222a'); rect(29, 17, 198, 174, C.edge2); cx.drawImage(img, 32, 20, 192, 168); for (const [k, [x, y]] of Object.entries(W.poi)) { const X = 32 + x * 3, Y = 20 + y * 3; if (LAMPS[k]) { rect(X - 2, Y - 1, 7, 6, INK); if (G.flags[k]) cx.drawImage(Art.banner(tick >> 4), X - 5, Y - 14); } else rect(X - 2, Y - 2, 7, 7, '#b5402a'); shadow((LAMPS[k] || TOWNS[k]).n, X + 1, Y + 6, LAMPS[k] ? (G.flags[k] ? '#ffc86a' : '#d8ccc0') : '#fff', 'center'); } if (G.map === 'world' && tick % 30 < 20) { rect(32 + G.x * 3 - 1, 20 + G.y * 3 - 1, 5, 5, '#fff'); } text('荊州輿圖', 128, 2, C.edge, 'center'); const n = ['l1', 'l2', 'l3', 'l4', 'wulin'].filter(k => G.flags[k]).length; text(`戰役已勝 ${n} / 5`, 128, 202, C.hot, 'center'); });
   if (!plain) Snd.fx('level'); await sleep(200); for (;;) if ('a b tap'.includes(await waitKey())) break; close(w);
 }
 
@@ -282,23 +282,30 @@ async function battle(foes, boss) {
   for (const u of B.a) u.ref.tp = Math.max(1, u.tp); G.sp = Math.min(B.sp, R.maxSp(G.lv)); turbo = 0; const win = !ran && R.live(B.a).length > 0;
   if (win) {
     Snd.play(null); Snd.fx('win'); const r = R.reward(B); G.gold += r.gold; G.xp += r.xp; G.vol += r.vol; bmsg = `勝利！經驗 ${r.xp}　金 ${r.gold}` + (r.vol ? `　義勇 ${r.vol}` : ''); await Promise.race([waitKey(), sleep(2600)]); waiter = null;
-    while (G.xp >= R.need(G.lv)) { const old = [...G.party, ...G.bench].map(maxTp); G.xp -= R.need(G.lv); G.lv++; [...G.party, ...G.bench].forEach((p, i) => { p.tp += maxTp(p) - old[i]; }); G.sp = Math.min(R.maxSp(G.lv), G.sp + 6); Snd.fx('level'); const learn = [...G.party, ...G.bench].flatMap(p => CHARS[p.id].sk.filter(s => s[1] === G.lv).map(s => `${CHARS[p.id].n}領悟「${SKILLS[s[0]].n}」！`)); await notice([`全軍升到 ${G.lv} 級！兵力上限提高`, ...learn].join('\n')); }
+    await levelUp();
   } else if (!ran) { bmsg = '全軍潰散……'; Snd.play(null); Snd.fx('down'); await sleep(1500); }
   await fadeTo(1); scene = 'field'; bmsg = ''; B = null;
-  if (!win && !ran) { G.gold = G.gold >> 1; for (const p of G.party) p.tp = Math.round(maxTp(p) * .6); enter(G.last, null, null, 'up'); save(); await fadeTo(0); await say('', `一行人退回${TOWNS[G.last].n}重整旗鼓，途中失去了一半的金錢。`); return false; }
+  if (!win && !ran) return defeat();
   Snd.play(M.song); await fadeTo(0); return win;
+}
+async function levelUp() {
+while (G.xp >= R.need(G.lv)) { const old = [...G.party, ...G.bench].map(maxTp); G.xp -= R.need(G.lv); G.lv++; [...G.party, ...G.bench].forEach((p, i) => { p.tp += maxTp(p) - old[i]; }); G.sp = Math.min(R.maxSp(G.lv), G.sp + 6); Snd.fx('level'); const learn = [...G.party, ...G.bench].flatMap(p => CHARS[p.id].sk.filter(s => s[1] === G.lv).map(s => `${CHARS[p.id].n}領悟「${SKILLS[s[0]].n}」！`)); await notice([`全軍升到 ${G.lv} 級！兵力上限提高`, ...(G.lv === 10 || G.lv === 18 ? ['各隊兵種升階，戰力大增！'] : []), ...learn].join('\n')); }
+}
+async function defeat() {
+  { G.gold = G.gold >> 1; for (const p of G.party) p.tp = Math.round(maxTp(p) * .6); enter(G.last, null, null, 'up'); save(); await fadeTo(0); await say('', `一行人退回${TOWNS[G.last].n}重整旗鼓，途中失去了一半的金錢。`); return false; }
 }
 
 // ---------- 標題與結局 ----------
-let endT = 0;
-function river(red) { // 夜江與烽臺剪影
+function river(red) { // 江景剪影
   const sky = red ? ['#4a1c2c', '#8c2f34', '#d8582f', '#f09a42'] : ['#1f3f48', '#2d6068', '#5d9088', '#e0b478']; [0, 44, 80, 108].forEach((y, i) => { rect(-OX, y, FW, 50, sky[i]); cx.fillStyle = sky[i]; for (let x = -OX; x < FW - OX; x += 4) cx.fillRect(x, y - 2, 2, 2); });
   if (!red) { cx.fillStyle = '#f6e2b0'; cx.beginPath(); cx.fillRect(224, 12, 16, 20); cx.fillRect(222, 14, 20, 16); }
   const hill = (b, h, c, o) => { cx.fillStyle = c; for (let x = -OX; x < FW - OX; x += 2) { const y = b - Math.abs(Math.sin((x + o) / 41)) * h - Math.sin(x / 13 + o) * 3; cx.fillRect(x, y | 0, 2, 150 - y); } }; hill(138, 34, red ? '#5c2230' : '#3a6a66', 30); hill(144, 20, red ? '#3f1a28' : '#244a4c', 80);
   rect(-OX, 142, FW, 82, red ? '#6b2632' : '#1b4750'); for (let i = 0; i < 80; i++) { const x = (i * 53 + tick * (.1 + i % 3 * .06)) % (FW + 20) - 10 - OX, y = 145 + (i * 29) % 76; rect(x | 0, y, 6 + i % 9, 1, red ? '#e08a4c' : i % 4 ? '#3f8a90' : '#c9a86a'); }
 }
-const tower = (x, y, z, lit) => { cx.fillStyle = INK; for (let i = 0; i < 26 * z; i++) { const w = (10 + i / z * .32) * z; cx.fillRect(x - w / 2, y - 26 * z + i, w, 1); } cx.fillRect(x - 8 * z, y - 28 * z, 16 * z, 3 * z); for (const i of [-8, -2, 4]) cx.fillRect(x + i * z, y - 31 * z, 4 * z, 3 * z); if (lit) cx.drawImage(Art.flame((tick >> 3) + x), x - 6 * z, y - 43 * z, 12 * z, 14 * z); };
-function drawTitle() { river(); tower(222, 138, 1, tick > 60); tower(178, 132, .5, tick > 100); tower(150, 128, .5, tick > 140); tower(40, 170, 2, 1); cx.drawImage(Art.fighter(CHARS.qinghe.look, tick >> 5 & 1), 84, 134, 66, 60); cx.save(); cx.translate(128, 30); cx.scale(4, 4); for (const [i, j] of [[-.75, 0], [.75, 0], [0, .75], [0, -.75], [.75, 1.25]]) text('烽燈行', i, -1 + j, INK, 'center'); text('烽燈行', 0, -1, '#ffd98a', 'center'); cx.restore(); shadow('荊州驛卒．建安十三年', 128, 82, '#fff', 'center'); }
+// 帆船：z 為倍率，帆面以竹骨分格
+const ship = (x, y, z, c = '#f0e0b4') => { x = Math.round(x); y = Math.round(y + Math.sin(tick / 40 + x * .05) * z); cx.fillStyle = INK; for (let k = 0; k < 6; k++) cx.fillRect(x - (17 - k) * z, y + k * z, (34 - k * 2) * z, z); cx.fillStyle = '#7a4a2a'; cx.fillRect(x - 15 * z, y + z, 30 * z, z); cx.fillStyle = INK; cx.fillRect(x - z, y - 36 * z, 2 * z, 36 * z); for (let k = 0; k < 28; k++) { const w = 9 + Math.sin(k / 28 * 2.6) * 6; cx.fillStyle = k % 7 === 6 ? '#8a5a34' : k % 7 > 3 ? Art.dk(c, .14) : c; cx.fillRect(x - 7 * z, y - (34 - k) * z, w * z, z); } };
+const fleet = (v = 1) => { const W = FW + 120; for (const [i, y, z, c] of [[0, 144, .5], [90, 146, .5], [200, 145, .5, '#d8694a'], [310, 147, .5], [150, 158, 1, '#d8694a'], [330, 162, 1], [40, 186, 2]]) ship((i + 20 + tick * .06 * z * v) % W - 60 - OX + (FW - 256) / 2 * (z === 2), y, z, c); };
+function drawTitle() { river(); fleet(); cx.drawImage(Art.fighter(CHARS.qinghe.look, tick >> 5 & 1), 84, 134, 66, 60); cx.save(); cx.translate(128, 30); cx.scale(4, 4); for (const [i, j] of [[-.75, 0], [.75, 0], [0, .75], [0, -.75], [.75, 1.25]]) text('赤壁行', i, -1 + j, INK, 'center'); text('赤壁行', 0, -1, '#ffd98a', 'center'); cx.restore(); shadow('從博望坡到赤壁', 128, 82, '#fff', 'center'); }
 async function title(at0 = 0) {
   scene = 'title'; busy = true; wins.length = 0; fade = 0; tick = 0; Snd.play('title'); const s = load();
   const i = await choose([...(s ? [{ t: '繼續旅程', r: s.lv + ' 級' }] : []), { t: '新的旅程' }, { t: '操作說明' }, { t: '音樂', r: Snd.on ? '開' : '關' }], { x: 120, y: s ? 150 : 158, w: 130, must: 1, idx: at0 }), k = i + (s ? 0 : 1);
@@ -307,27 +314,27 @@ async function title(at0 = 0) {
   if (k === 0) { G = s; await fadeTo(1); enter(G.map, G.x, G.y); scene = 'field'; await fadeTo(0); busy = false; return; }
   if (s && !await ask('開始新旅程，下次存檔會蓋過舊進度。', '開始', '返回')) return title();
   await fadeTo(1); fresh(); scene = 'intro'; Snd.play('tower'); await fadeTo(0);
-  for (const t of ['建安十三年秋。曹操揮軍南下，荊州易主。', '沿江而立的四座烽臺，一夜之間盡數熄滅。\n沒有了火光，兩岸的人再也不知道彼此是否安好。', '荊州最年輕的驛卒阮青禾，連夜趕回新野。\n這一次，她要送的不是信，而是一盞火。']) await say('', t);
+  for (const t of ['漢末，天下大亂。曹操平定北方，揮軍南指。', '劉備寄居荊州小城新野，三顧茅廬，請得諸葛亮出山。', '軍師的第一道軍令，要送往城東北的博望坡。\n接下這道軍令的，是荊州最年輕的驛卒，阮青禾。']) await say('', t);
   await fadeTo(1); enter('xinye', 11, 8, 'up'); scene = 'field'; await fadeTo(0); await sleep(500); await EV.zhuge(); save(); busy = false; toast('先找廖化，備妥軍糧再出城');
 }
 async function ending() {
-  Snd.fx('fire'); shake = 10; await say('', '青禾擲出火種。東南風起，火舌沿著鐵索，一艘接一艘地燃了開去。'); await fadeTo(1); scene = 'end'; endT = 0; Snd.play('end'); await fadeTo(0);
-  for (const t of ['那一夜，烏林的火光映紅了整條大江。', '沿岸四座烽臺同時應和。\n人們走出屋子，看見黑暗裡一點一點亮起的燈。', '曹軍北還。往後的日子還很長，天下還會有許多紛爭。', '但從新野到夏口的路，總有一個圍著紅頭巾的驛卒走在上面。\n信會送到。燈會亮著。']) await say('', t);
-  await notice(`《烽燈行》　全劇終\n\n最終等級 ${G.lv}　行軍 ${G.steps} 步\n同行武將 ${G.party.length + G.bench.length} 名\n\n感謝遊玩！`); G.flags.done = 1; await fadeTo(1); rest(); enter('xiakou', null, null, 'up'); save(); await title();
+  Snd.fx('fire'); shake = 10; await say('', '東南風大作。黃蓋的火船撞進水寨，連環船首尾相接，火舌一艘接一艘地燃了開去。'); await fadeTo(1); scene = 'end'; Snd.play('end'); await fadeTo(0);
+  for (const t of ['那一夜，赤壁的火映紅了整條大江。', '曹操敗走華容道，率殘部北還。\n孫、劉聯軍以少勝多，天下三分之勢，由此而始。', '從博望坡到赤壁，史書記下了許多將軍的名字。', '卻沒有寫到，每一道軍令、每一場火之前，\n都有一個圍著紅頭巾的驛卒，先跑過了那條路。']) await say('', t);
+  await notice(`《赤壁行》　全劇終\n\n最終等級 ${G.lv}　行軍 ${G.steps} 步\n同行武將 ${G.party.length + G.bench.length} 名\n\n感謝遊玩！`); G.flags.done = 1; await fadeTo(1); rest(); enter('xiakou', null, null, 'up'); save(); await title();
 }
 const boat = (x, y, i) => { cx.fillStyle = INK; for (let k = 0; k < 7; k++) cx.fillRect(x + k, y + k, 44 - k * 2, 1); cx.fillRect(x + 8, y - 8, 26, 8); cx.fillRect(x + 20, y - 30, 2, 24); cx.fillStyle = '#7a2a2c'; cx.fillRect(x + 11, y - 28, 20, 14); for (let k = 0; k < 4; k++) cx.drawImage(Art.flame((tick >> 3) + k + i), x + k * 10, y - 18 - (k % 2) * 9, 14, 18); };
-function drawEnd() { river(1); for (const [x, y, z] of [[24, 136, .5], [92, 132, .5], [168, 134, .5], [232, 138, 1]]) tower(x, y, z, 1); [[4, 172], [70, 160], [136, 174], [204, 162]].forEach(([x, y], i) => boat(x, y + Math.sin(tick / 30 + i) * 1.5 | 0, i)); for (const [x, y, i] of [[-78, 166, 5], [288, 170, 6]]) boat(x, y, i); for (let i = 0; i < 64; i++) rect((i * 97.3 + tick * .6) % FW - OX | 0, (i * 41 + 400 - tick * (.4 + i % 4 * .2) % 224) % 224, 1, 1, i % 2 ? '#ffc86a' : '#f0835a'); }
+function drawEnd() { river(1); for (const [x, y, z] of [[24, 148, .5], [92, 146, .5], [168, 147, .5], [232, 149, .5]]) ship((x + tick * .05) % 280 - 12, y, z); [[4, 172], [70, 160], [136, 174], [204, 162]].forEach(([x, y], i) => boat(x, y + Math.sin(tick / 30 + i) * 1.5 | 0, i)); for (const [x, y, i] of [[-78, 166, 5], [288, 170, 6]]) boat(x, y, i); for (let i = 0; i < 64; i++) rect((i * 97.3 + tick * .6) % FW - OX | 0, (i * 41 + 400 - tick * (.4 + i % 4 * .2) % 224) % 224, 1, 1, i % 2 ? '#ffc86a' : '#f0835a'); }
 
 // ---------- 場景繪製 ----------
 const dark = (() => { let m; return () => m ??= Art.make(512, 448, ({ p }) => { for (let y = 0; y < 448; y += 2) for (let x = 0; x < 512; x += 2) { const d = Math.hypot(x - 256, y - 224) / 105; if (d > .72) { const q = (x / 2 + y / 2) % 2; if (d > 1.12 || (d > .9 ? q || (x / 2) % 2 : q)) p(x, y, '#1a1322', 2, 2); } } }); })();
 function drawField() {
   const [i, j] = mv ? DIR[G.dir] : [0, 0], t = mv ? mv.t : 0, px = (G.x + i * t) * 16, py = (G.y + j * t) * 16, W = M.w * 16, H = M.h * 16;
   const cl = (v, s, m) => s <= m ? (s - m) / 2 : Math.max(0, Math.min(s - m, v)), ox = Math.round(cl(px - FW / 2 + 8, W, FW)), oy = Math.round(cl(py - 104, H, VH)); rect(0, 0, FW, VH, M.dark ? '#1a1322' : '#3d5a3a');
-  const f = (tick >> 5) & 1; const x0 = Math.floor(ox / 16), y0 = Math.floor(oy / 16);
-  for (let y = y0; y <= y0 + 14; y++) for (let x = x0; x <= x0 + Math.ceil(FW / 16); x++) { let c = at(x, y); if (!c) continue; if (c === 'C' && G.opened[G.map + '/' + x + ',' + y]) c = 'O'; cx.drawImage(Art.tile(c, (x * 7 + y * 13 + (x * y) % 5) % 7, c === '~' ? f : 0, M.dark ? 1 : 0), x * 16 - ox, y * 16 - oy); if (c === 'D' || c === 'S') { if (c === 'S') text({ inn: '宿', shop: '貨', arms: '武', muster: '兵' }[M.doors[x - 1 + ',' + y]], x * 16 - ox + 8, y * 16 - oy + 2, '#4a1f1c', 'center'); } }
-  const lamp = G.map.split(':')[0]; if (M.boss && G.flags[lamp]) cx.drawImage(Art.flame(tick >> 3), 7 * 16 + 2 - ox, 3 * 16 - 6 - oy); if (G.map === 'world') for (const k in LAMPS) if (G.flags[k]) cx.drawImage(Art.flame(tick >> 3), M.poi[k][0] * 16 + 2 - ox, M.poi[k][1] * 16 - 10 - oy);
+  const f = (tick >> 5) & 1, lampId = G.map.split(':')[0]; const x0 = Math.floor(ox / 16), y0 = Math.floor(oy / 16);
+  for (let y = y0; y <= y0 + 14; y++) for (let x = x0; x <= x0 + Math.ceil(FW / 16); x++) { let c = at(x, y); if (!c) continue; if (c === 'C' && G.opened[G.map + '/' + x + ',' + y]) c = 'O'; if (c === 'B' && G.flags[G.map.split(':')[0]]) c = 'b'; if (LAMPS[lampId]?.out) { if (c === '#') c = (x * 5 + y * 3) % 7 < 2 ? '^' : 'T'; else if (c === 'f') c = '.'; } cx.drawImage(Art.tile(c, (x * 7 + y * 13 + (x * y) % 5) % 7, c === '~' ? f : 0, M.dark ? 1 : 0), x * 16 - ox, y * 16 - oy); if (c === 'D' || c === 'S') { if (c === 'S') text({ inn: '宿', shop: '貨', arms: '武', muster: '兵' }[M.doors[x - 1 + ',' + y]], x * 16 - ox + 8, y * 16 - oy + 2, '#4a1f1c', 'center'); } }
+  const lamp = G.map.split(':')[0]; if (G.map === 'world') for (const k in LAMPS) if (G.flags[k]) cx.drawImage(Art.banner(tick >> 4), M.poi[k][0] * 16 + 6 - ox, M.poi[k][1] * 16 - 10 - oy);
   const L = []; for (const n of M.npcs || []) if (!(n.hide && G.flags[n.hide])) L.push([n.x * 16, n.y * 16, CHARS[n.look]?.look || T[n.look], n.face || 'down', tick >> 5 & 1]); const b = bossHere(); if (b) L.push([b[0] * 16, b[1] * 16, FOES[LAMPS[lamp].boss].look, 'down', tick >> 5 & 1]);
-  if (M.town || M.dark) trail.slice(0, 1).forEach((q, k) => { const p = G.party[1]; if (!p) return; const n = k ? trail[k - 1] : [G.x, G.y], x = q[0] + (n[0] - q[0]) * t, y = q[1] + (n[1] - q[1]) * t; L.push([x * 16, y * 16, CHARS[p.id].look, mv ? q[2] : G.dir, mv ? tick >> 3 & 1 : 0]); });
+  if (G.map !== 'world') trail.slice(0, 1).forEach((q, k) => { const p = G.party[1]; if (!p) return; const n = k ? trail[k - 1] : [G.x, G.y], x = q[0] + (n[0] - q[0]) * t, y = q[1] + (n[1] - q[1]) * t; L.push([x * 16, y * 16, CHARS[p.id].look, mv ? q[2] : G.dir, mv ? tick >> 3 & 1 : 0]); });
   L.push([px, py, CHARS.qinghe.look, G.dir, mv ? tick >> 3 & 1 : 0, 1]); L.sort((a, b) => a[1] - b[1]);
   for (const [x, y, k, d, fr] of L) { cx.fillStyle = 'rgba(29,22,32,.3)'; cx.fillRect(Math.round(x - ox) + 3, Math.round(y - oy) + 13, 10, 3); cx.drawImage(Art.walker(k, d, fr), Math.round(x - ox), Math.round(y - oy) - 3); }
   if (M.dark && !G.flags[lamp]) { const mx = Math.round(px - ox + 8 - 256); cx.drawImage(dark(), mx, Math.round(py - oy + 8 - 224)); if (mx > 0) rect(0, 0, mx, VH, '#1a1322'); if (mx + 512 < FW) rect(mx + 512, 0, FW - mx - 512, VH, '#1a1322'); }
@@ -340,7 +347,7 @@ function frame(now) {
   requestAnimationFrame(frame); acc = Math.min(acc + now - last, 100); last = now; if (acc < 1000 / 60 - 1) return; let n = 0; while (acc >= 1000 / 60 - 1 && n++ < 6) { acc -= 1000 / 60; tick++; moveField(); } if (acc < 0) acc = 0;
   cx.setTransform(S, 0, 0, S, 0, 0); cx.imageSmoothingEnabled = false;
   if (scene !== 'field') cx.translate(OX, 0);
-  if (scene === 'title') drawTitle(); else if (scene === 'field') { cx.save(); if (shake > 0) { cx.translate(shake % 2 ? 1 : -1, 0); shake -= .25; } drawField(); cx.restore(); cx.translate(OX, 0); } else if (scene === 'battle') drawBattle(); else if (scene === 'end') drawEnd(); else if (scene === 'intro') { river(); tower(222, 138, 1); tower(178, 132, .5); tower(40, 170, 2); } else rect(-OX, 0, FW, VH, INK);
+  if (scene === 'title') drawTitle(); else if (scene === 'field') { cx.save(); if (shake > 0) { cx.translate(shake % 2 ? 1 : -1, 0); shake -= .25; } drawField(); cx.restore(); cx.translate(OX, 0); } else if (scene === 'battle') drawBattle(); else if (scene === 'tac') drawTac(); else if (scene === 'end') drawEnd(); else if (scene === 'intro') { river(); fleet(.25); } else rect(-OX, 0, FW, VH, INK);
   for (const w of wins) w.draw(); drawToast(); if (fade > 0) { cx.fillStyle = `rgba(20,12,22,${fade})`; cx.fillRect(-OX, 0, FW, VH); }
 }
 
@@ -363,7 +370,7 @@ const useTouch = () => { document.body.classList.add('touch'); fit(); };
 addEventListener('resize', fit); addEventListener('touchstart', useTouch, { once: true, passive: true });
 if (matchMedia('(pointer:coarse)').matches) useTouch(); else fit();
 const boot = async d => {
-  requestAnimationFrame(frame); try { await Promise.race([Promise.all([document.fonts.load('12px FusionPixel', '烽燈'), document.fonts.load('12px FusionPixel', 'A1')]), sleep(6000)]); } catch { }
+  requestAnimationFrame(frame); try { await Promise.race([Promise.all([document.fonts.load('12px FusionPixel', '赤壁'), document.fonts.load('12px FusionPixel', 'A1')]), sleep(6000)]); } catch { }
   if (d?.G?.v === 1) { G = d.G; enter(G.map, G.x, G.y); scene = 'field'; busy = false; } else title();
 };
 { const h = window.claude?.hot; h?.snapshot?.(() => (G && scene === 'field' ? { G } : {})); if (h?.ready) h.ready(boot); else boot(h?.data ?? {}); }
