@@ -8,17 +8,17 @@
     郭嘉: { face: 'slim', eye: 'sleepy', brow: 'thin', hat: 'loose', wear: 'robe', c: '#56687d', tone: '#f3dcc6', prop: 'cup' },
     典韋: { face: 'broad', eye: 'fierce', brow: 'thick', beard: 'wild', hat: 'bald', wear: 'fur', prop: 'halberds', tone: '#c08a64', scar: 1 },
     荀彧: { face: 'oval', eye: 'calm', brow: 'soft', beard: 'three', hat: 'official', wear: 'robe', c: '#6f3a35', prop: 'scroll' },
-    孫權: { face: 'square', eye: 'wide', iris: '#3f7a62', brow: 'sharp', beard: 'full', hair: '#5e2f3a', hat: 'crown', wear: 'cloak', c: '#1f4d63' },
+    孫權: { face: 'square', eye: 'tyrant', iris: '#2f9c86', brow: 'tyrant', beard: 'lord', hair: '#6a2b3e', hat: 'tide', wear: 'tiger', c: '#14506e', prop: 'waves', tone: '#ecc49c' },
     周瑜: { face: 'slim', eye: 'calm', brow: 'sharp', hat: 'pin', wear: 'plate', tone: '#f3d6bb', prop: 'zither' },
     太史慈: { face: 'oval', eye: 'fierce', brow: 'sharp', beard: 'short', hat: 'band', wear: 'scale', prop: 'bow' },
     陸遜: { face: 'slim', eye: 'wide', brow: 'soft', hat: 'cap', wear: 'plate', c: '#3b6f6a', prop: 'flame', tone: '#f2d8c0' },
     魯肅: { face: 'round', eye: 'smile', brow: 'thick', beard: 'full', hat: 'official', wear: 'robe', c: '#54633f' },
-    劉備: { face: 'oval', eye: 'calm', brow: 'soft', beard: 'mustache', hat: 'crown', wear: 'cloak', c: '#3f6b46', ears: 1.6 },
+    劉備: { face: 'lord', eye: 'king', brow: 'silk', beard: 'king', hat: 'mian', wear: 'royal', c: '#2c6a43', tone: '#ecc39b', prop: 'twin', ears: 1.6 },
     關羽: { face: 'long', eye: 'phoenix', brow: 'silk', beard: 'flowing', hat: 'wrap', wear: 'half', c: '#2f6b4d', tone: '#bd6650', prop: 'crescent' },
     諸葛亮: { face: 'slim', eye: 'calm', brow: 'thin', beard: 'three', hat: 'lun', wear: 'crane', c: '#e4e2d6', prop: 'fan', tone: '#f3dcc4' },
     張飛: { face: 'broad', eye: 'glare', brow: 'thick', beard: 'bristle', hat: 'band', wear: 'fur', tone: '#a97652', prop: 'snake' },
     黃月英: { face: 'heart', eye: 'wide', brow: 'thin', hat: 'braid', hair: '#6b4425', wear: 'robe', c: '#8a6a34', prop: 'gear', fem: 1, tone: '#dcab7f' },
-    袁紹: { face: 'oval', eye: 'narrow', brow: 'sharp', beard: 'mustache', hat: 'goldhelm', wear: 'cloak', c: '#8d6413' },
+    袁紹: { face: 'oval', eye: 'phoenix', brow: 'sharp', beard: 'noble', hat: 'phoenixhelm', wear: 'brocade', c: '#a3271f', tone: '#efc9a2', prop: 'banners' },
     顏良: { face: 'square', eye: 'fierce', brow: 'thick', beard: 'short', hat: 'horn', wear: 'scale' },
     田豐: { face: 'long', eye: 'glare', brow: 'sharp', beard: 'three', hair: '#8b8680', hat: 'official', wear: 'robe', c: '#5f5a49' },
     文醜: { face: 'broad', eye: 'fierce', brow: 'sharp', beard: 'wild', hat: 'mask', wear: 'plate', tone: '#b98662', scar: 1 },
@@ -54,6 +54,11 @@
 
   // 身後的兵器與器物
   const BACK = {
+    waves: () => p('M-4 44Q6 18 24 20Q38 24 32 38Q26 30 18 34Q8 42 16 56Q22 70 30 74V112H-4Z', '#1c6d92', `stroke="${INK}" stroke-width=".7"`) + p('M104 52Q96 24 78 26Q64 30 70 44Q76 36 84 41Q92 50 84 62Q78 74 70 78V112H104Z', '#17597b', `stroke="${INK}" stroke-width=".7"`)
+      + l('M0 48Q8 24 24 25M4 60Q8 40 20 37M8 76Q6 60 14 50M100 56Q92 30 78 31M96 68Q94 46 82 43M92 82Q96 66 88 56', '#a9e0ea', 1.4) + [[34, 14], [28, 9], [40, 20], [66, 20], [74, 14], [61, 13]].map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${i % 3 ? 1.3 : 2}" fill="#e3f6f8"/>`).join(''),
+    twin: () => [-1, 1].map(m => `<g transform="translate(50 0) scale(${m} 1) translate(-3 0) rotate(15 38 60)">${p('M35 66V116H41V66Z', '#245238', `stroke="${INK}" stroke-width=".7"`)}<rect x="35.300" y="36" width="5.400" height="22" rx="2" fill="#1e3a2a" stroke="${INK}" stroke-width=".6"/>${l('M35.500 41L40.500 44M35.500 46L40.500 49M35.500 51L40.500 54', GOLD, 1)}<circle cx="38" cy="33" r="4.200" fill="#d8efe0" stroke="${GOLD}" stroke-width="1.300"/>${p('M28 58Q38 53 48 58L46 64Q38 60 30 64Z', GOLD, 'stroke="#6e4d15" stroke-width=".7"')}</g>`).join('')
+      + '<circle cx="50" cy="38" r="45" fill="#fff0b0" opacity=".16"/><circle cx="50" cy="38" r="35" fill="#fff0b0" opacity=".16"/>',
+    banners: () => [-1, 1].map(m => `<g transform="translate(50 0) scale(${m} 1)">${l('M41 112V-12', '#5a2f1a', 2.4)}${p('M41 -9Q24 -13 17 -5Q24 6 16 16Q24 26 18 40Q30 34 41 38Z', '#a3271f', `stroke="${INK}" stroke-width=".7"`)}${l('M37 -5Q27 -8 21 -3M37 34Q30 31 23 34', '#f0cf74', 1.300)}${p('M41 -14L44 -9L41 -5L38 -9Z', GOLD)}</g>`).join(''),
     sword: () => [-62, -40, -20, 20, 40, 62].map(a => p('M50 44L45.5 -40L54.5 -40Z', '#ffb648', `opacity=".17" transform="rotate(${a} 50 44)"`)).join('') + p('M-4 86Q-2 56 8 40Q8 54 14 58Q14 40 24 28Q20 52 28 66L18 96ZM104 86Q102 56 92 40Q92 54 86 58Q86 40 76 28Q80 52 72 66L82 96Z', '#e8622a', 'opacity=".6"')
       + `<g transform="rotate(24 84 60)">${p('M80.500 66V120H87.500V66Z', '#4a1a1a', `stroke="${INK}" stroke-width=".7"`)}<rect x="81" y="38" width="6" height="22" rx="2" fill="#3a1614" stroke="${INK}" stroke-width=".6"/>${l('M81 43L87 46M81 48L87 51M81 53L87 56', GOLD, 1)}<circle cx="84" cy="35" r="4.600" fill="${GOLD}" stroke="#6e4d15" stroke-width=".7"/><circle cx="84" cy="35" r="1.800" fill="#b3202a"/>${p('M72 59Q84 54 96 59L94 66Q84 62 74 66Z', GOLD, 'stroke="#6e4d15" stroke-width=".7"')}</g>`,
     blade: () => l('M88 112L78 20', '#5a3b26', 3) + p('M74 24Q70 4 82 -4Q88 12 82 24Z', '#c9d0d6', `stroke="${INK}"`),
@@ -88,6 +93,17 @@
       case 'scale': return p(body, '#3d414b') + `<g clip-path="url(#b@@)">${scales()}</g>` + pads(GOLD) + `<circle cx="50" cy="99" r="6" fill="${GOLD}" stroke="#6e5118"/><circle cx="50" cy="99" r="3" fill="${c}"/>`;
       case 'plate': return p(body, '#8b949f') + p('M22 86Q36 100 48 98V112H12Z', '#a7b0ba') + p('M78 86Q64 100 52 98V112H88Z', '#6b7480') + pads('#e4e8ec') + l('M50 92V112', '#4b525c', 1.4) + l('M36 84Q50 98 64 84', GOLD, 2.6);
       case 'cloak': return p(body, dark) + lapel(lite, c) + p('M-2 112Q-4 82 30 77L38 84Q20 92 16 112Z', c, `stroke="${GOLD}" stroke-width="1.4"`) + p('M102 112Q104 82 70 77L62 84Q80 92 84 112Z', mix(c, -.25), `stroke="${GOLD}" stroke-width="1.4"`) + `<circle cx="29" cy="84" r="3.6" fill="${GOLD}"/><circle cx="71" cy="84" r="3.6" fill="${GOLD}"/>`;
+      case 'tiger': {
+        // 虎首肩甲、鱗甲與浪紋戰袍
+        const pad = p('M-5 112Q-8 86 8 79Q26 74 33 88Q32 102 20 112Z', '#d8953a', `stroke="${INK}" stroke-width=".9"`) + p('M0 84L1 72L10 78ZM19 77L27 70L30 82Z', '#d8953a', `stroke="${INK}" stroke-width=".9"`) + l('M13 80V87M8 81L10 87M18 80L16 87M-2 94L4 95M-2 100L4 100M30 92L25 94M30 98L25 98', INK, 1.700) + p('M4 91L12 94L10 97Q5 97 4 91ZM25 90L17 94L19 97Q24 96 25 90Z', '#e9f7b0', `stroke="${INK}" stroke-width=".7"`) + p('M12 99H18L15 102.500Z', INK) + p('M7 105Q15 101 23 105L20 112H10Z', '#fff3dc', `stroke="${INK}" stroke-width=".7"`);
+        return p(body, '#2f4a5c') + `<g clip-path="url(#b@@)">${scales()}</g>` + p('M33 81Q50 101 67 81L72 87Q50 112 28 87Z', c, `stroke="${GOLD}" stroke-width="1.400"`) + `<g>${pad}</g><g transform="matrix(-1 0 0 1 100 0)">${pad}</g>`;
+      }
+      case 'royal': return p(body, c) + folds + p('M30 80L50 104L70 80L77 84L58 112H42L23 84Z', '#f0e3bd', `stroke="${GOLD}" stroke-width="1.300"`) + l('M36 84L50 101L64 84', c, 1.300) + [-1, 1].map(m => `<g transform="translate(50 0) scale(${m} 1)">${p('M54 112Q56 86 30 79Q23 84 25 92Q40 92 44 112Z', mix(c, -.3), `stroke="${GOLD}" stroke-width="1.700"`)}${l('M32 87Q40 86 41 92Q38 96 35 92M44 94Q50 97 49 104Q45 106 45 101', GOLD, 1.300)}<circle cx="27" cy="87" r="3.200" fill="#d8efe0" stroke="${GOLD}" stroke-width="1.200"/></g>`).join('');
+      case 'brocade': {
+        const flower = (x, y, r) => [0, 60, 120, 180, 240, 300].map(a => `<ellipse cx="${x}" cy="${y - r}" rx="${r * .5}" ry="${r * .75}" fill="#f0cf74" transform="rotate(${a} ${x} ${y})"/>`).join('') + `<circle cx="${x}" cy="${y}" r="${r * .45}" fill="#fff0c0"/>`;
+        return p(body, '#b98a2a') + `<g clip-path="url(#b@@)">${Array.from({ length: 28 }, (_, i) => p(`M${32 + (i % 7) * 5.400} ${90 + Math.floor(i / 7) * 6}h5v4q-2.500 3 -5 0z`, i % 2 ? '#e2b950' : '#c6982f')).join('')}</g>` + `<circle cx="50" cy="102" r="6.500" fill="#fff0c0" stroke="#6e4d15"/><circle cx="50" cy="102" r="3.500" fill="#2f7f6a"/>`
+          + [-1, 1].map(m => `<g transform="translate(50 0) scale(${m} 1)">${p('M55 112Q57 84 30 77Q20 83 19 90Q31 94 32 112Z', c, `stroke="${GOLD}" stroke-width="1.700"`)}${flower(39, 95, 3.600)}${flower(29, 86, 2.300)}${flower(48, 106, 2.500)}</g>`).join('') + p('M29 78Q50 98 71 78L74 84Q50 107 26 84Z', '#f3ead8', 'stroke="#a08a63" stroke-width=".7"') + l('M34 85L35 89M42 90L43 94M58 90L57 94M66 85L65 89', '#5b4a35', 1.500);
+      }
       case 'warlord': {
         // 獸面肩甲、黑裘領、金紋胸甲
         const pad = `${p('M-4 112Q-6 84 12 79Q26 77 32 88Q30 100 20 112Z', '#2a2529', `stroke="${GOLD}" stroke-width="1.6"`)}${p('M4 84Q-4 76 0 68Q6 76 13 79ZM22 79Q24 72 31 70Q29 79 27 84Z', GOLD, 'stroke="#6e4d15" stroke-width=".6"')}${p('M4 92L13 95L12 99Q6 99 4 92ZM26 91L18 95L19 99Q25 98 26 91Z', '#ffcf5a')}${l('M15.500 91V100M10 106Q16 101 22 105M3 88Q9 86 13 91M27 87Q22 86 18 91', GOLD, 1.3)}`;
@@ -108,6 +124,12 @@
   const knot = (h, c) => `<circle cx="50" cy="11" r="8" fill="${h}"/>` + p('M43 15H57L58 20H42Z', c);
   // [髮後層, 髮前層]
   const HAT = {
+    tide: (h, c) => [p('M24 40Q14 58 20 82L31 72L30 46ZM76 40Q86 58 80 82L69 72L70 46Z', h) + p('M46 6Q42 -8 50 -13Q58 -8 54 6Z', '#e9f4f5', 'stroke="#6f96a3" stroke-width=".7"'),
+      helm('#1d5674', GOLD) + flaps('#17465f') + p('M50 34Q34 32 27 18Q24 6 34 0Q30 12 40 14Q38 4 50 -5Q62 4 60 14Q70 12 66 0Q76 6 73 18Q66 32 50 34Z', '#dfb64f', 'stroke="#6e4d15" stroke-width="1"') + l('M31 14Q36 24 46 27M69 14Q64 24 54 27M44 12Q45 19 50 23Q55 19 56 12', '#8a621d', 1.100) + '<circle cx="50" cy="28" r="4.200" fill="#27a08c" stroke="#fff0b8" stroke-width="1.200"/><circle cx="48.800" cy="26.800" r="1.100" fill="#fff"/>'],
+    mian: (h, c) => ['', hairCap(h) + p('M31 28L34 5H66L69 28Q50 18 31 28Z', '#1e2621', `stroke="${GOLD}" stroke-width="1.300"`) + p('M43 8H57L55 22H45Z', GOLD, 'stroke="#6e4d15" stroke-width=".7"') + `<circle cx="50" cy="14.500" r="3.400" fill="#cfeedd" stroke="#6e4d15" stroke-width=".7"/>` + p('M27 30Q50 18 73 30V25Q50 13 27 25Z', GOLD, 'stroke="#6e4d15" stroke-width=".6"') + p('M16 2L84 2L88 -6L12 -6Z', '#26302a', `stroke="${GOLD}" stroke-width="1.500"`)
+      + [18, 24, 30, 70, 76, 82].map(x => l(`M${x} 2V${Math.abs(x - 50) > 28 ? 34 : 27}`, '#e9d9a0', .6) + Array.from({ length: Math.abs(x - 50) > 28 ? 6 : 5 }, (_, i) => `<circle cx="${x}" cy="${6 + i * 5.200}" r="1.700" fill="${['#f7f2e2', '#c23b35', '#4aa37a'][i % 3]}" stroke="#5a4a2a" stroke-width=".3"/>`).join('')).join('') + l('M24 40Q23 56 27 70M76 40Q77 56 73 70', '#c23b35', 1.300)],
+    phoenixhelm: (h, c) => [[-1, 1].map(m => `<g transform="translate(50 0) scale(${m} 1)">${p('M20 28Q42 22 44 -10Q36 -2 32 -3Q32 4 26 4Q26 11 18 12Z', '#e9c25a', 'stroke="#6e4d15" stroke-width=".9"')}${l('M24 22Q36 14 41 -2M22 17Q30 12 33 2', '#94691f', 1)}</g>`).join('') + p('M50 8Q40 -6 50 -14Q60 -6 50 8Z', '#c8322a', `stroke="${INK}" stroke-width=".6"`),
+      helm('#d0a03a', '#f7dd8c') + flaps('#b5842a') + l('M37 13Q31 22 31 32M63 13Q69 22 69 32', '#fff0b8', 1.300) + p('M50 36Q42 32 36 22Q44 24 46 20Q45 12 50 6Q55 12 54 20Q56 24 64 22Q58 32 50 36Z', '#fbe7a4', 'stroke="#7a541a" stroke-width=".9"') + p('M50 16L54 23L50 31L46 23Z', '#b3202a', 'stroke="#7a541a" stroke-width=".7"')],
     warcrown: (h, c) => [p('M24 40Q14 58 18 84L31 74L30 46ZM76 40Q86 58 82 84L69 74L70 46Z', h)
         + p('M50 2Q38 -4 44 -14Q56 -16 70 -10Q88 -2 91 24Q80 6 66 4Q58 2 52 6Z', '#b3202a', `stroke="${INK}" stroke-width=".6"`) + l('M50 -8Q72 -8 84 10M52 -2Q68 -2 76 5', '#e8584e', 1)
         + p('M29 24Q12 18 9 -8Q20 4 38 8ZM71 24Q88 18 91 -8Q80 4 62 8Z', GOLD, 'stroke="#6e4d15" stroke-width=".9"') + l('M14 1Q20 14 32 18M86 1Q80 14 68 18', '#fff0b8', .9),
@@ -139,6 +161,8 @@
     ponytail: (h, c) => [p('M56 8Q92 -8 94 34Q96 64 84 86Q86 54 78 36Q70 20 54 20Z', h) + l('M66 8Q86 10 87 42', mix(h, .3), 1), hairCap(h) + p('M50 17Q34 22 27 46Q26 32 34 24ZM48 18Q50 32 62 40Q74 44 75 54Q76 34 66 25Z', h) + p('M54 6L66 3L68 14L56 16Z', c) + p('M66 12Q80 20 82 32Q74 24 64 18Z', c)],
   };
   const BEARD = {
+    king: h => p('M50 66Q42 63 35 68Q31 72 29 79Q37 71 45 69.500Q50 68 55 69.500Q63 71 71 79Q69 72 65 68Q58 63 50 66Z', h) + p('M42 77Q50 73 58 77Q60 90 50 106Q40 90 42 77Z', h) + l('M47 80Q47 90 50 100M53 80Q53 90 50 100', mix(h, .35), .8, 'opacity=".6"'),
+    noble: h => p('M50 66Q43 63 36 68Q31 71 25 67Q29 76 38 73Q45 70 50 69Q55 70 62 73Q71 76 75 67Q69 71 64 68Q57 63 50 66Z', h) + p('M45 75Q50 73 55 75Q57 85 50 97Q43 85 45 75Z', h),
     lord: h => p('M50 65.500Q42 62 34 67Q29 70 27 76Q36 71 44 70Q50 68.500 56 70Q64 71 73 76Q71 70 66 67Q58 62 50 65.500Z', h) + p('M26 54Q28 68 34 74Q38 78 42 75Q50 72 58 75Q62 78 66 74Q72 68 74 54Q77 74 67 86Q61 98 50 107Q39 98 33 86Q23 74 26 54Z', h) + l('M36 80Q40 92 47 100M43 79Q45 92 49 102M57 79Q55 92 51 102M64 80Q60 92 53 100', mix(h, .36), .9, 'opacity=".65"'),
     mustache: h => p('M50 66Q42 63 34 71Q43 69.500 50 68Q57 69.500 66 71Q58 63 50 66Z', h),
     goatee: h => p('M50 66Q43 63.500 37 70Q44 69 50 68Q56 69 63 70Q57 63.500 50 66Z', h) + p('M45 75Q50 73 55 75Q55 86 50 95Q45 86 45 75Z', h),
@@ -153,7 +177,7 @@
   function eyes(o, skin, h) {
     let s = ''; const dark = mix(skin, -.5);
     // [寬, 上緣, 下緣, 外眼角偏移, 瞳孔半徑]
-    const E = { tyrant: [8.6, 3.5, 1.9, -3.4, 2.1], calm: [7, 4.6, 2.4, -1, 2.7], narrow: [7.4, 2.8, 1.5, -1.6, 2.1], sharp: [7, 4, 2, -2, 2.4], fierce: [7.4, 4.2, 2.2, -2.8, 2.3], glare: [7.8, 5.4, 3, -2.6, 2.2], wide: [7, 6.2, 3.2, -.8, 3.1], sleepy: [7, 3.2, 2.4, .8, 2.5], phoenix: [8.6, 3.2, 1.6, -4, 2.2], doe: [7.4, 6.4, 3, -1.8, 3.5], smile: [7, 0, 0, 0, 0], patch: [7.4, 4.2, 2.2, -2.8, 2.3] }[o.eye];
+    const E = { king: [8, 4.3, 2.2, -2.2, 2.7], tyrant: [8.6, 3.5, 1.9, -3.4, 2.1], calm: [7, 4.6, 2.4, -1, 2.7], narrow: [7.4, 2.8, 1.5, -1.6, 2.1], sharp: [7, 4, 2, -2, 2.4], fierce: [7.4, 4.2, 2.2, -2.8, 2.3], glare: [7.8, 5.4, 3, -2.6, 2.2], wide: [7, 6.2, 3.2, -.8, 3.1], sleepy: [7, 3.2, 2.4, .8, 2.5], phoenix: [8.6, 3.2, 1.6, -4, 2.2], doe: [7.4, 6.4, 3, -1.8, 3.5], smile: [7, 0, 0, 0, 0], patch: [7.4, 4.2, 2.2, -2.8, 2.3] }[o.eye];
     for (const m of [-1, 1]) {
       const x = 50 + m * 11.8, y = 50, ix = x - m * E[0], ox = x + m * E[0], oy = y + E[3];
       if (o.eye === 'patch' && m === -1) { s += p('M29 44Q38 40 46 45Q47 56 38 58Q29 56 29 44Z', '#1c1618', `stroke="${GOLD}" stroke-width=".9"`) + l('M46 45L74 33M30 45L24 41', '#1c1618', 2); continue; }
