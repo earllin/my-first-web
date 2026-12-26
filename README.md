@@ -15,3 +15,7 @@
 | `js/sound.js` | 合成音效 |
 | `js/ui.js` | 面板、指令與回合流程 |
 | `vendor/` | three.js r159（MIT 授權） |
+
+## 另一款遊戲
+
+[`retro/`](retro/README.md)：《烽燈行》，原創的復古點陣三國 RPG，開啟 `retro/index.html` 遊玩。

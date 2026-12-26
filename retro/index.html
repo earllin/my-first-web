@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>烽燈行</title>
+<meta name="claude:search" content="烽燈行是一款原創的復古點陣角色扮演遊戲。玩家扮演荊州驛卒阮青禾，在三國赤壁前夕行走大地圖、招募趙雲與黃忠等武將，以兵力、陣形相剋、計策和勸降進行回合制戰鬥，逐一點亮沿江烽臺。畫面是八位元風格掌機，支援鍵盤與觸控，類型接近紅白機時代的三國 RPG。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face{font-family:FusionPixel;src:url(fonts/fusion-pixel-12px-tc.woff2) format("woff2");font-display:swap}
+@font-face{font-family:FusionPixel;src:url(fonts/fusion-pixel-12px-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-200F;font-display:swap}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#c2492c;color:#fff3d6;font:16px/1.5 FusionPixel,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow:hidden;touch-action:manipulation}
+.device{height:100dvh;display:grid;grid-template-columns:minmax(150px,1fr) auto minmax(150px,1fr);grid-template-rows:1fr auto;align-items:center;justify-items:center;gap:8px 16px;padding:14px 16px 10px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+background:linear-gradient(#0000 62%,#8f2f22 62%),repeating-linear-gradient(90deg,#c2492c 0 46px,#b9432a 46px 48px)}
+.glass{background:#2a1a20;padding:14px;border-radius:10px;box-shadow:0 0 0 4px #e6cf96,0 0 0 8px #6b2320,0 14px 0 4px #6b2320}
+#screen{display:block;width:min(calc(100vw - 390px),calc((100dvh - 96px)*8/7));aspect-ratio:8/7;height:auto;background:#1d1620;border-radius:3px;touch-action:none}
+#pad{position:relative;width:150px;height:150px;touch-action:none;cursor:pointer;filter:drop-shadow(0 6px 0 #6b2320)}
+#pad i{position:absolute;background:#2f2430;border-radius:8px}
+#pad i:nth-child(1){left:50px;top:0;width:50px;height:150px}#pad i:nth-child(2){left:0;top:50px;width:150px;height:50px}
+#pad b{position:absolute;width:0;height:0;border:9px solid #0000}
+#pad .u{left:66px;top:6px;border-bottom:13px solid #e6cf96}#pad .d{left:66px;bottom:6px;border-top:13px solid #e6cf96}#pad .l{top:66px;left:6px;border-right:13px solid #e6cf96}#pad .r{top:66px;right:6px;border-left:13px solid #e6cf96}
+#pad[data-d=up] .u{border-bottom-color:#ff8a4a}#pad[data-d=down] .d{border-top-color:#ff8a4a}#pad[data-d=left] .l{border-right-color:#ff8a4a}#pad[data-d=right] .r{border-left-color:#ff8a4a}
+.ab{display:flex;gap:14px;align-items:center}
+.ab button{width:68px;height:68px;border-radius:50%;border:0;background:#f0dba6;color:#4a1f1c;font:inherit;font-size:18px;line-height:1.1;box-shadow:0 6px 0 #6b2320;cursor:pointer;touch-action:none}
+.ab button:active{transform:translateY(4px);box-shadow:0 2px 0 #6b2320}
+#btn-a{margin-bottom:38px}#btn-b{margin-top:38px}
+footer{grid-column:1/-1;display:flex;gap:6px 20px;align-items:center;justify-content:center;flex-wrap:wrap;font-size:14px}
+h1{font:inherit;font-size:20px;margin:0;color:#ffe3a3}
+#sound{font:inherit;color:inherit;background:#6b2320;border:0;border-radius:6px;min-height:36px;padding:4px 14px;cursor:pointer}
+button:focus-visible{outline:3px solid #fff3d6;outline-offset:3px}
+@media(max-aspect-ratio:1/1){
+.device{grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto;padding:12px 12px 12px;gap:18px 10px}
+.glass{grid-column:1/-1;order:-1;padding:8px}#screen{width:min(calc(100vw - 48px),calc((100dvh - 270px)*8/7))}
+.keys{display:none}}
+@media(max-height:480px) and (min-aspect-ratio:1/1){.device{padding:10px 10px 4px;gap:4px 10px;grid-template-columns:minmax(130px,1fr) auto minmax(130px,1fr)}.glass{padding:6px;box-shadow:0 0 0 3px #e6cf96}#screen{width:min(calc(100vw - 330px),calc((100dvh - 32px)*8/7))}footer{position:absolute;right:12px;top:8px}footer h1,.keys{display:none}.ab{gap:6px}.ab button{width:60px;height:60px}#pad{transform:scale(.86)}}
+</style>
+</head>
+<body>
+<main class="device">
+  <div id="pad" role="group" aria-label="方向鍵"><i></i><i></i><b class="u"></b><b class="d"></b><b class="l"></b><b class="r"></b></div>
+  <div class="glass"><canvas id="screen" width="768" height="672" aria-label="烽燈行遊戲畫面"></canvas></div>
+  <div class="ab"><button id="btn-b" aria-label="取消或開啟選單">B<br>選單</button><button id="btn-a" aria-label="確定或調查">A<br>確定</button></div>
+  <footer><h1>烽燈行</h1><span class="keys">方向鍵移動　Z 確定　X 選單</span><button id="sound" aria-pressed="true">音樂：開</button></footer>
+</main>
+<script src="js/data.js"></script>
+<script src="js/maps.js"></script>
+<script src="js/rules.js"></script>
+<script src="js/art.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
