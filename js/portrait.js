@@ -124,10 +124,8 @@
   function wear(o, c, dark) {
     const lite = mix(c, .35), body = 'M0 112Q3 87 34 80L50 91L66 80Q97 87 100 112Z';
     const scales = () => { let s = ''; for (let y = 0; y < 4; y++) for (let x = 0; x < 12; x++) s += p(`M${4 + x * 8 - (y % 2) * 4} ${87 + y * 6.4}h7.4v4q-3.7 4.4 -7.4 0z`, (x + y) % 3 ? '#565c68' : '#6c7380'); return s; };
-    const pads = m => p('M-2 108Q-2 84 24 80Q31 88 29 98Q12 98 6 110Z', c, `stroke="${m}" stroke-width="1.5"`) + p('M102 108Q102 84 76 80Q69 88 71 98Q88 98 94 110Z', dark, `stroke="${m}" stroke-width="1.5"`) + l('M3 100Q8 90 25 87M97 100Q92 90 75 87', lite, 1, 'opacity=".7"');
     const lapel = (a, b) => p('M33 80L56 112H45L25 84Z', a) + p('M67 80L46 112H57L75 84Z', b) + l('M33 80L56 112M67 80L51 103', INK, .8, 'opacity=".5"');
     const folds = l('M14 112Q16 98 24 90M86 112Q84 98 76 90M8 112Q8 102 13 95M92 112Q92 102 87 95', INK, .9, 'opacity=".45"');
-    const fur = col => { let s = ''; for (let i = 0; i < 15; i++) { const x = 6 + i * 6.3, y = 95 - Math.sin(i / 14 * Math.PI) * 11; s += p(`M${x - 6} ${y - 4}L${x - 3} ${y + 11}L${x} ${y + 3}L${x + 2} ${y + 13}L${x + 6} ${y - 4}Z`, i % 2 ? col : mix(col, -.22)); } return s; };
     switch (o.wear) {
       case 'court': { // 朝服：織紋依人而異
         const M = {
@@ -207,7 +205,6 @@
         return p(body, '#332c31') + p('M34 84L50 96L66 84L72 112H28Z', '#453a3d') + l('M50 97V112M38 92Q34 102 42 108Q47 103 43 98M62 92Q66 102 58 108Q53 103 57 98', GOLD, 1.5) + p('M-6 112Q-8 96 2 88L10 112ZM106 112Q108 96 98 88L90 112Z', c)
           + `<g>${pad}</g><g transform="matrix(-1 0 0 1 100 0)">${pad}</g>` + Array.from({ length: 13 }, (_, i) => { const k = i / 12, x = 21 + k * 58, y = 78 + Math.sin(k * Math.PI) * 13; return p(`M${x - 6} ${y - 4}L${x - 4} ${y + 9}L${x - 1} ${y + 4}L${x + 1} ${y + 11}L${x + 3} ${y + 4}L${x + 6} ${y + 8}L${x + 6} ${y - 4}Z`, i % 2 ? '#1b171a' : '#383036'); }).join('');
       }
-      case 'silk': return p(body, mix(c, .25)) + p('M30 80Q50 104 70 80L78 84Q52 118 22 84Z', '#fbe9e4') + p('M0 112Q4 88 22 84L34 112Z', c) + p('M100 112Q96 88 78 84L66 112Z', mix(c, -.18)) + [[12, 100], [22, 106], [86, 100], [78, 107]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2" fill="#fbd9dc"/>`).join('');
       default: return p(body, c) + folds + lapel(mix(c, .62), mix(c, .45));
     }
   }
@@ -215,7 +212,6 @@
   const hairCap = h => p('M24 46Q21 15 50 15Q79 15 76 46Q74 33 66 29Q50 23 34 29Q26 33 24 46Z', h) + l('M32 27Q40 18 50 17M68 27Q62 20 54 17M28 34Q31 25 38 21', mix(h, .28), .8, 'opacity=".7"');
   const helm = (m, rim) => p('M21 45Q18 10 50 9Q82 10 79 45L73 39Q50 29 27 39Z', m) + p('M50 9Q82 10 79 45L73 39Q63 34 55 33Z', INK, 'opacity=".28"') + l('M33 17Q26 25 25 36', '#fff', 1.6, 'opacity=".45"') + p('M20 46L27 38Q50 28 73 38L80 46L77 50Q50 35 23 50Z', rim, `stroke="${INK}" stroke-width=".6"`);
   const flaps = c => p('M20 46Q17 60 22 72L30 68Q27 58 28 47ZM80 46Q83 60 78 72L70 68Q73 58 72 47Z', c, `stroke="${INK}" stroke-width=".6"`) + l('M22 54l6-1M22 60l6-1M78 54l-6-1M78 60l-6-1', '#fff', .8, 'opacity=".35"');
-  const knot = (h, c) => `<circle cx="50" cy="11" r="8" fill="${h}"/>` + p('M43 15H57L58 20H42Z', c);
   // [髮後層, 髮前層]
   const topknot = h => p('M50 17Q34 22 27 45Q27 31 35 24ZM50 17Q66 22 73 45Q73 31 65 24Z', h);
   const side = h => p('M25 42Q16 58 20 78L32 68ZM75 42Q84 58 80 78L68 68Z', h);
@@ -294,7 +290,7 @@
   function eyes(o, skin, h) {
     let s = ''; const dark = mix(skin, -.5);
     // [寬, 上緣, 下緣, 外眼角偏移, 瞳孔半徑]
-    const E = { ring: [8.4, 6, 3.6, -2.4, 2.5], king: [8, 4.3, 2.2, -2.2, 2.7], tyrant: [8.6, 3.5, 1.9, -3.4, 2.1], calm: [7, 4.6, 2.4, -1, 2.7], narrow: [7.4, 2.8, 1.5, -1.6, 2.1], sharp: [7, 4, 2, -2, 2.4], fierce: [7.4, 4.2, 2.2, -2.8, 2.3], glare: [7.8, 5.4, 3, -2.6, 2.2], wide: [7, 6.2, 3.2, -.8, 3.1], sleepy: [7, 3.2, 2.4, .8, 2.5], phoenix: [8.6, 3.2, 1.6, -4, 2.2], doe: [7.4, 6.4, 3, -1.8, 3.5], smile: [7, 0, 0, 0, 0], patch: [7.4, 4.2, 2.2, -2.8, 2.3] }[o.eye];
+    const E = { ring: [8.4, 6, 3.6, -2.4, 2.5], king: [8, 4.3, 2.2, -2.2, 2.7], tyrant: [8.6, 3.5, 1.9, -3.4, 2.1], calm: [7, 4.6, 2.4, -1, 2.7], sharp: [7, 4, 2, -2, 2.4], fierce: [7.4, 4.2, 2.2, -2.8, 2.3], glare: [7.8, 5.4, 3, -2.6, 2.2], wide: [7, 6.2, 3.2, -.8, 3.1], phoenix: [8.6, 3.2, 1.6, -4, 2.2], doe: [7.4, 6.4, 3, -1.8, 3.5], smile: [7, 0, 0, 0, 0], patch: [7.4, 4.2, 2.2, -2.8, 2.3] }[o.eye];
     for (const m of [-1, 1]) {
       const x = 50 + m * 11.8, y = 50, ix = x - m * E[0], ox = x + m * E[0], oy = y + E[3];
       if (o.eye === 'patch' && m === -1) { s += p('M29 44Q38 40 46 45Q47 56 38 58Q29 56 29 44Z', '#1c1618', `stroke="${GOLD}" stroke-width=".9"`) + l('M46 45L74 33M30 45L24 41', '#1c1618', 2); continue; }
@@ -342,7 +338,7 @@
     s += l(`M${51 + wide * .4} 47Q53 55 ${54 + wide} 59.500Q52 62 49 61`, line, 1.1) + l(`M${46 - wide} 60Q46.500 61.500 48 61`, line, .9) + p('M48.500 46Q47.500 55 48.500 59L50 59L50 46Z', '#fff', 'opacity=".2"');
     if (q.fem) s += p('M44.500 67.500Q48 65 50 66.200Q52 65 55.500 67.500Q50 72.500 44.500 67.500Z', '#b93f45') + l('M44.500 67.500Q50 68.800 55.500 67.500', '#6e1f28', .7);
     else { const grim = q.grim || ['fierce', 'glare', 'patch'].includes(q.eye); s += l(q.eye === 'smile' ? 'M43 67Q50 73 57 67' : grim ? 'M43.500 69.500Q50 66.500 56.500 69.500' : 'M44 68.500Q50 70 56 68', '#7c3a30', 1.7) + l('M47 73Q50 74 53 73', line, .8, 'opacity=".6"'); if (grim) s += l('M47.500 41L48.500 45M52.500 41L51.500 45', line, .9); }
-    if (['white'].includes(q.beard) || q.hair === '#8b8680') s += l('M35 56Q38 58 40 57M65 56Q62 58 60 57M41 34Q50 32 59 34M43 60Q40 63 39 66M57 60Q60 63 61 66', line, .8, 'opacity=".7"');
+    if (q.beard === 'white') s += l('M35 56Q38 58 40 57M65 56Q62 58 60 57M41 34Q50 32 59 34M43 60Q40 63 39 66M57 60Q60 63 61 66', line, .8, 'opacity=".7"');
     if (q.beard) s += BEARD[q.beard](h);
     if (q.scar) s += l('M62 55L70 64M64.500 60l3-2.500', '#96493a', 1.5);
     s += front;

@@ -79,7 +79,6 @@ input[type=range] { flex: 1; min-width: 100px; accent-color: var(--gold); }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th { color: var(--dim); font-weight: 400; font-size: 12px; }
 th, td { padding: 5px 6px 5px 0; border-bottom: 1px solid #3c3126; text-align: left; white-space: nowrap; }
-.scroll { overflow-x: auto; }
 .dot { display: inline-block; width: 11px; height: 11px; margin-right: 6px; }
 
 #log { position: fixed; left: 12px; bottom: 14px; max-width: 390px; pointer-events: none; font-size: 13px; text-shadow: 0 1px 2px #000, 0 0 4px #000; }

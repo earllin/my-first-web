@@ -4,7 +4,7 @@
   const C = {};
   C.onEvent = null; // 介面掛上後可收到行軍、交戰等演出事件
   const emit = e => { if (C.onEvent) C.onEvent(e); return e; };
-  const snap = u => ({ id: u.id, f: u.f, type: u.type, q: u.q, r: u.r, troops: u.troops, lead: u.officers[0], stun: u.stun });
+  const snap = u => ({ id: u.id, f: u.f, type: u.type, q: u.q, r: u.r, troops: u.troops, lead: u.officers[0] });
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   C.rand = function (s) { // mulberry32，亂數狀態存於存檔
@@ -220,8 +220,8 @@
   C.capacity = (s, oids) => oids.reduce((n, i, k) => n + (k ? 1500 : 3000 + s.officers[i].lead * 70), 0);
 
   // 回傳 Map "q,r" -> {q,r,cost,prev}；敵軍鄰格會停止前進 (ZOC)
-  C.reach = function (s, u, budget) {
-    const mp = budget !== undefined ? budget : D.UNIT_TYPES[u.type].mp;
+  C.reach = function (s, u) {
+    const mp = D.UNIT_TYPES[u.type].mp;
     const out = new Map([[`${u.q},${u.r}`, { q: u.q, r: u.r, cost: 0, prev: null }]]);
     const open = [out.get(`${u.q},${u.r}`)];
     while (open.length) {
@@ -348,7 +348,7 @@
     const head = tactic ? `${name}隊使出【${T.tactic.name}】` : `${name}隊攻擊`;
     const events = [];
     const ev = emit({ t: 'attack', id: u.id, f: u.f, type: u.type, q, r, target: enemy && enemy.f !== u.f ? enemy.id : null, foe: enemy && enemy.f !== u.f ? enemy.f : city.f, city: enemy && enemy.f !== u.f ? null : city.id, tactic: tactic ? T.tactic.name : null, lead: u.officers[0], hits: events, left: {} });
-    const note = () => { [u, enemy].forEach(x => { if (x) ev.left[x.id] = Math.max(0, x.troops); }); if (city) ev.wall = city.wall; };
+    const note = () => { [u, enemy].forEach(x => { if (x) ev.left[x.id] = Math.max(0, x.troops); }); };
 
     if (city && city.f !== u.f) {
       const ids = C.officersIn(s, city.id, city.f).map(o => o.id);
@@ -374,6 +374,7 @@
         if (D.COUNTER[u.type] === target.type) k *= 1.3;
         const dmg = Math.round(hit(s, me.atk, foe.def, u.troops) * k);
         target.troops -= dmg; events.push({ q: target.q, r: target.r, n: dmg });
+        ev.left[target.id] = Math.max(0, target.troops); // 亂射波及的部隊也要更新兵力標示
         C.log(s, `${head}${C.leader(s, target).name}隊，殺傷 ${dmg}。`, u.f);
         return dmg;
       };
@@ -489,8 +490,10 @@
     });
     s.fires = s.fires.filter(f => f.turns > 0);
     for (const u of s.units.slice()) {
-      u.food = Math.max(0, u.food - Math.round(u.troops * 0.2));
-      if (u.food === 0) { u.troops -= Math.round(u.troops * 0.15) + 200; C.log(s, `${C.leader(s, u).name}隊斷糧，士卒逃散。`, u.f); }
+      // 兵糧剛好吃完的當月仍算吃飽，不足時才逃散
+      const need = Math.round(u.troops * 0.2), hungry = u.food < need;
+      u.food = Math.max(0, u.food - need);
+      if (hungry) { u.troops -= Math.round(u.troops * 0.15) + 200; C.log(s, `${C.leader(s, u).name}隊斷糧，士卒逃散。`, u.f); }
       if (u.troops <= 0) { C.destroyUnit(s, u, 'n'); continue; }
       u.moved = false; u.acted = false;
       u.spirit = Math.min(100, u.spirit + 8);
