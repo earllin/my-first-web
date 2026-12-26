@@ -278,7 +278,7 @@
   const corner = (q, r, k, s) => { const a = Math.PI / 3 * k + Math.PI / 6, x = hx(q, r) + Math.cos(a) * s, z = hz(r) + Math.sin(a) * s; return [x, Math.max(H(x, z), WATER) + 0.045, z]; };
 
   /* ---------- 格線標示與國界 ---------- */
-  const HI = { move: ['#1f8dff', 0.4], target: ['#ff3d28', 0.62], range: ['#ffd76b', 0.2], deploy: ['#1fa5ff', 0.6] };
+  const HI = { move: ['#1f8dff', 0.4], target: ['#ff3d28', 0.62], deploy: ['#1fa5ff', 0.6] };
   V.highlight = function (list) {
     hiGroup.children.slice().forEach(m => { m.geometry.dispose(); m.material.dispose(); hiGroup.remove(m); });
     const by = {}; list.forEach(h => (by[h.k] = by[h.k] || []).push(h));
@@ -391,6 +391,8 @@
       if (e.t === 'spawn') { if (!units[e.u.id]) addUnit(e.u, S); if (near) { Sound.march(); V.focus(e.u.q, e.u.r); await wait(0.25); } }
       else if (e.t === 'move' || e.t === 'push') { const v = units[e.id]; if (!v) continue; if (near) { V.focus(...e.path[e.path.length - 1]); Sound.march(); await walk(v, e.path); } else walk(v, e.path); }
       else if (e.t === 'leave') removeUnit(e.id);
+      else if (e.t === 'refuse') { if (near) { V.focus(e.q, e.r); Sound.block(); float(hx(e.q, e.r), 1.1, hz(e.r), '拒戰', 'word'); await wait(0.6); } }
+      else if (e.t === 'duel') { if (near) { V.focus(e.q, e.r); await opt.duel(e); } for (const id in e.left) if (units[id]) setTroops(units[id], e.left[id]); }
       else if (e.t === 'attack' || e.t === 'scheme' || e.t === 'burn') {
         const v = units[e.id], x = hx(e.q, e.r), z = hz(e.r); if (near) V.focus(e.q, e.r);
         if (near && (e.tactic || e.t === 'scheme')) { Sound.tactic(); await opt.cutin(e); }
@@ -409,7 +411,6 @@
       else if (e.t === 'capture') { const c = S.cities[e.city]; setCity(c, e.f); cityLabel(c, e.f); V.focus(c.q, c.r); if (near) { Sound.capture(); look.shake = 0.35; const v = cities[c.id]; burst(v.x, 0.8, v.z, D.FACTIONS[e.f].color, 40); } await opt.captured(e); }
     }
   };
-  V.setCityLater = (c, f) => setCity(c, f);
 
   /* ---------- 鏡頭 ---------- */
   function resize() { const w = canvas.parentElement.clientWidth, h = canvas.parentElement.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); V.w = w; V.h = h; }
@@ -436,7 +437,6 @@
     for (let t = 1; t < 130; t += 0.05) { const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t; if (y > 6) continue; if (y <= Math.max(H(x, z), WATER)) { const r0 = Math.round((z - 1) / 1.5); let hit = null, m = 1.05; for (let r = r0 - 1; r <= r0 + 1; r++) for (let q = 0; q < D.W; q++) { const k = Math.hypot(hx(q, r) - x, hz(r) - z); if (r >= 0 && r < D.H && k < m) { m = k; hit = [q, r]; } } return hit; } }
     return null;
   };
-  V.at = (q, r) => screen(hx(q, r), Math.max(H(hx(q, r), hz(r)), WATER) + 0.05, hz(r));
 
   function tick(t, dt) {
     for (const w of tweens.slice()) { w.t += dt; w.fn(Math.min(1, w.t / w.dur)); if (w.t >= w.dur) { const i = tweens.indexOf(w); if (i >= 0) tweens.splice(i, 1); w.end(); } }

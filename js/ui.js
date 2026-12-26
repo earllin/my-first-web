@@ -4,7 +4,7 @@
   const KEY = 'canglan-save-v1';
   const $ = id => document.getElementById(id);
   let S = null, sel = null, mode = 'attack', tab = 'dev', picked = [], buildAt = null, who = null;
-  let sortieType = 'spear', sortieTroops = 4000, dest = null, home = false, deploying = false;
+  let sortieType = 'spear', sortieTroops = 4000, dest = null, ratio = 0.5, home = false, deploying = false;
   let busy = false, skip = false, spd = 1, forecast = {};
   let queue = [];
   const FAST = 1.6;
@@ -21,7 +21,7 @@
   const selUnit = () => sel && sel.kind === 'unit' ? S.units.find(u => u.id === sel.id) : null;
   const selCity = () => sel && sel.kind === 'city' ? S.cities[sel.id] : null;
   function person(o, act, on, disabled, tag) {
-    return `<button class="person${on ? ' on' : ''}${o.done && act !== 'none' ? ' done' : ''}" data-a="${act}" data-v="${o.id}" title="${o.skill}：${D.SKILLS[o.skill]}"${disabled ? ' disabled style="opacity:1"' : ''}>${portrait(o)}${tag ? `<span class="tag">${tag}</span>` : ''}<div><b>${esc(o.name)}</b>統${o.lead} 武${o.war}<br>智${o.int} 政${o.pol}<br>${o.skill}</div></button>`;
+    return `<button class="person${on ? ' on' : ''}${o.done && act !== 'none' ? ' done' : ''}" data-a="${act}" data-v="${o.id}" title="${o.skill}：${D.SKILLS[o.skill]}${o.hurt ? '（負傷 ' + o.hurt + ' 個月，野戰時統率與武力八折）' : ''}"${disabled ? ' disabled style="opacity:1"' : ''}>${portrait(o)}${tag ? `<span class="tag">${tag}</span>` : ''}${o.hurt ? '<span class="hurt">負傷</span>' : ''}<div><b>${esc(o.name)}</b>統${o.lead} 武${o.war}<br>智${o.int} 政${o.pol}<br>${o.skill}</div></button>`;
   }
   const stat = (k, v, extra, bar) => `<div><small>${k}</small><b>${v}</b> ${extra || ''}${bar !== undefined ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, bar))}%"></i></div>` : ''}</div>`;
   const delta = n => `<span class="${n < 0 ? 'neg' : ''}">${n < 0 ? '' : '+'}${fmt(n)}</span>`;
@@ -86,7 +86,7 @@
       const others = S.cities.filter(x => x.f === S.player && x !== c);
       if (!others.length) return h + '<p class="note">只有一座城池，無處可調。</p>';
       if (!others.some(x => x.id === dest)) dest = others[0].id;
-      h += `<h3>移駐武將（可多選）</h3>${chooser(true)}<div class="row">前往 <select id="dest">${others.map(x => `<option value="${x.id}" ${x.id === dest ? 'selected' : ''}>${x.name}</option>`).join('')}</select> 攜帶 <select id="ratio"><option value="0">僅武將</option><option value="0.5" selected>兵金糧一半</option><option value="0.8">兵金糧八成</option></select></div><button class="primary wide" data-a="transfer" ${picked.length ? '' : 'disabled'}>出發</button>`;
+      h += `<h3>移駐武將（可多選）</h3>${chooser(true)}<div class="row">前往 <select id="dest">${others.map(x => `<option value="${x.id}" ${x.id === dest ? 'selected' : ''}>${x.name}</option>`).join('')}</select> 攜帶 <select id="ratio">${[[0, '僅武將'], [0.5, '兵金糧一半'], [0.8, '兵金糧八成']].map(([v, n]) => `<option value="${v}" ${v === ratio ? 'selected' : ''}>${n}</option>`).join('')}</select></div><button class="primary wide" data-a="transfer" ${picked.length ? '' : 'disabled'}>出發</button>`;
     }
     return h;
   }
@@ -113,11 +113,12 @@
     if (!u || u.f !== S.player || u.stun) return out;
     if (!u.moved) for (const n of C.reach(S, u).values()) if (n.cost > 0 && !C.unitAt(S, n.q, n.r)) out.push({ q: n.q, r: n.r, k: 'move' });
     if (!u.acted) {
-      const scheme = mode === 'fire' || mode === 'confuse', t = C.targets(S, u, scheme ? 2 : undefined);
-      const list = scheme ? t.units : [...t.units, ...t.cities];
+      const dare = mode === 'dare', scheme = mode === 'fire' || mode === 'confuse', t = C.targets(S, u, dare ? 1 : scheme ? 2 : undefined);
+      const list = dare ? t.units.filter(e => C.duelist(S, e)) : scheme ? t.units : [...t.units, ...t.cities];
       list.forEach(e => {
         out.push({ q: e.q, r: e.r, k: 'target' });
-        if (scheme) forecast[e.q + ',' + e.r] = `${C.SCHEMES[mode].name}成功率 ${Math.round(C.schemeChance(S, u, e, mode) * 100)}%`;
+        if (dare) { const a = C.duelist(S, u), b = C.duelist(S, e); forecast[e.q + ',' + e.r] = `${a.name}（武 ${a.war}）對 ${b.name}（武 ${b.war}）：應戰率 ${Math.round(C.dareChance(S, u, e) * 100)}%，評估勝算 ${Math.round(C.duelOdds(S, u, e) * 100)}%`; }
+        else if (scheme) forecast[e.q + ',' + e.r] = `${C.SCHEMES[mode].name}成功率 ${Math.round(C.schemeChance(S, u, e, mode) * 100)}%`;
         else { const f = C.forecast(S, u, e.q, e.r, mode); if (f) forecast[e.q + ',' + e.r] = f.captured ? '可攻陷！' : `預估殺傷 ${fmt(f.deal)}，我方折損 ${fmt(f.take)}`; }
       });
     }
@@ -138,8 +139,10 @@
     act.hidden = !can;
     if (can) {
       const T = D.UNIT_TYPES[u.type], off = u.acted || u.stun, B = (m, n, cost, d) => `<button data-m="${m}" class="${mode === m && !off ? 'on' : ''}" title="${d}" ${off || u.spirit < cost ? 'disabled' : ''}>${n}<small>${cost ? cost + ' 氣力' : '普通'}</small></button>`;
+      const canDare = !u.dared && C.duelist(S, u) && C.targets(S, u, 1).units.some(e => C.duelist(S, e));
+      if (mode === 'dare' && (!canDare || u.spirit < C.DARE_COST)) mode = 'attack';
       if (['tactic', 'fire', 'confuse'].includes(mode) && u.spirit < (mode === 'tactic' ? T.tactic.cost : 30)) mode = 'attack';
-      act.innerHTML = B('attack', '攻擊', 0, '一般攻擊') + B('tactic', T.tactic.name, T.tactic.cost, T.tactic.desc) + B('fire', '火計', 30, C.SCHEMES.fire.desc) + B('confuse', '擾亂', 30, C.SCHEMES.confuse.desc) + B('rally', '鼓舞', 15, C.SCHEMES.rally.desc);
+      act.innerHTML = B('attack', '攻擊', 0, '一般攻擊') + B('tactic', T.tactic.name, T.tactic.cost, T.tactic.desc) + B('fire', '火計', 30, C.SCHEMES.fire.desc) + B('confuse', '擾亂', 30, C.SCHEMES.confuse.desc) + B('rally', '鼓舞', 15, C.SCHEMES.rally.desc) + B('dare', '單挑', canDare ? C.DARE_COST : 999, '向相鄰敵將叫陣，一對一決勝').replace('999', C.DARE_COST);
     }
     $('turn').hidden = busy || !!deploying; $('play').hidden = !busy || !playing;
     $('btn-end').disabled = S.over === 'lose';
@@ -186,7 +189,7 @@
     if (e.t === 'spawn') return near(e.u.q, e.u.r);
     return near(e.q, e.r);
   }
-  const playOpt = { skip: () => skip, speed: () => (playing ? spd * FAST : 1.25), watch, cutin, captured: async e => { banner(`${S.cities[e.city].name}陷落<small>${D.FACTIONS[e.f].name}奪城</small>`); await sleep(skip ? 0 : 900 / spd); } };
+  const playOpt = { duel: e => (skip ? null : Duel.watch(S, e, () => spd * (playing ? 1.2 : 1), () => skip)), skip: () => skip, speed: () => (playing ? spd * FAST : 1.25), watch, cutin, captured: async e => { banner(`${S.cities[e.city].name}陷落<small>${D.FACTIONS[e.f].name}奪城</small>`); await sleep(skip ? 0 : 900 / spd); } };
   // 執行規則 → 收集事件 → 播放 → 與戰局對齊
   async function perform(fn, focusAfter) {
     if (busy) return; busy = true; skip = false; queue = []; C.onEvent = e => queue.push(e);
@@ -196,6 +199,28 @@
     if (queue.length) { render2(); await V.play(S, queue, playOpt); }
     busy = false; if (focusAfter) focusAfter(res);
     render(); if (S.over) overDialog(); return res;
+  }
+  // 由玩家逐回合出招的單挑；結束後才寫入戰局
+  async function playerDuel(u, enemy) {
+    busy = true; render2(); render();
+    const d = C.duelNew(S, u, enemy);
+    S.duel = [u.id, enemy.id]; save(); // 先記下，避免重新整理逃掉敗績
+    await Duel.play(S, d);
+    C.duelEnd(S, d); delete S.duel; save(); busy = false; return d;
+  }
+  async function attackWith(u, q, r, m) {
+    const enemy = C.unitAt(S, q, r);
+    if (enemy && enemy.f !== u.f && C.dist(u, enemy) === 1 && !(m === 'tactic' && u.spirit < D.UNIT_TYPES[u.type].tactic.cost) && C.duelTrigger(S, u, enemy)) {
+      await playerDuel(u, enemy);
+      if (m === 'tactic' && u.spirit < D.UNIT_TYPES[u.type].tactic.cost) m = 'attack';
+    }
+    return perform(() => C.attack(S, u, q, r, m, true));
+  }
+  async function dareTo(u, q, r) {
+    const res = await perform(() => C.dare(S, u, q, r));
+    if (!res || !res.ok) return;
+    if (!res.accepted) return toast(res.msg);
+    const d = await playerDuel(u, res.enemy); render(); toast(d.msg);
   }
   function render2() { $('actions').hidden = true; $('turn').hidden = true; V.highlight([]); $('hint').textContent = ''; clearTimeout(hintT); hintT = 0; }
   async function endTurn() {
@@ -235,11 +260,11 @@
     else if (a === 'demolish') { if (b.dataset.sure) return simple(C.demolish(S, c, buildAt)); b.dataset.sure = 1; b.innerHTML = '<b>確定拆除</b><small>再按一次</small>'; return; }
     else if (a === 'hire') return simple(C.hire(S, c, who, +v));
     else if (a === 'auto') { autoCity(c); save(); toast('已委任處理'); }
-    else if (a === 'transfer') { const k = +$('ratio').value, res = C.transfer(S, c, S.cities[dest], picked, c.troops * k, c.gold * k, c.food * k); if (res.ok) picked = []; return simple(res); }
+    else if (a === 'transfer') { const res = C.transfer(S, c, S.cities[dest], picked, c.troops * ratio, c.gold * ratio, c.food * ratio); if (res.ok) picked = []; return simple(res); }
     Sound.click(); render();
   });
   $('panel').addEventListener('input', e => { if (e.target.id === 'troops') { sortieTroops = +e.target.value; $('troops-v').textContent = fmt(sortieTroops); $('troops-l').textContent = fmt(selCity().troops - sortieTroops); } });
-  $('panel').addEventListener('change', e => { if (e.target.id === 'dest') dest = +e.target.value; });
+  $('panel').addEventListener('change', e => { if (e.target.id === 'dest') dest = +e.target.value; if (e.target.id === 'ratio') ratio = +e.target.value; });
   $('actions').addEventListener('click', e => { const b = e.target.closest('button'), u = selUnit(); if (!b || !u) return; if (b.dataset.m === 'rally') perform(() => C.scheme(S, u, 'rally')); else { mode = b.dataset.m; Sound.click(); render(); } });
 
   function clickHex(q, r) {
@@ -252,9 +277,10 @@
     }
     if (u && u.f === S.player && !S.over && !u.stun) {
       const foe = unit ? unit.f !== u.f : city && city.f !== u.f;
-      if (foe && !u.acted) {
+      if (foe && !u.acted && mode === 'dare') { mode = 'attack'; if (unit && C.dist(u, unit) === 1) return dareTo(u, q, r); }
+      else if (foe && !u.acted) {
         const scheme = mode === 'fire' || mode === 'confuse', range = scheme ? 2 : D.UNIT_TYPES[u.type].range;
-        if (C.dist(u, { q, r }) <= range && (unit || !scheme)) { const m = mode; mode = 'attack'; return perform(() => scheme ? C.scheme(S, u, m, q, r) : C.attack(S, u, q, r, m)); }
+        if (C.dist(u, { q, r }) <= range && (unit || !scheme)) { const m = mode; mode = 'attack'; return scheme ? perform(() => C.scheme(S, u, m, q, r)) : attackWith(u, q, r, m); }
       }
       if (!u.moved && !unit && C.reach(S, u).has(q + ',' + r)) return perform(() => C.move(S, u, q, r));
     }
@@ -277,7 +303,8 @@
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('wheel', e => { e.preventDefault(); V.zoom(e.deltaY < 0 ? 0.89 : 1.12); }, { passive: false });
   addEventListener('keydown', e => {
-    if (e.key === 'Escape') { if (!$('modal').hidden) { if (S && started) $('modal').hidden = true; } else if (!busy && S) { sel = null; home = false; deploying = false; render(); } }
+    if (!$('duel').hidden) return;
+    if (e.key === 'Escape') { if (!$('modal').hidden) { if (S && started) { $('modal').hidden = true; if (S.over === 'win' && !busy) resume(); } } else if (!busy && S) { sel = null; home = false; deploying = false; render(); } }
     if (!$('modal').hidden || busy || e.target.closest('select,input')) return;
     const k = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key]; if (k) { e.preventDefault(); V.pan(...k); }
   });
@@ -302,28 +329,41 @@
       d => { if (d.f) { started = true; start(C.newGame(d.f, (Date.now() % 2147483647) || 1)); save(); toast('點選我方城池下達指令'); } });
   }
   function helpDialog() {
-    modal(`<h2>怎麼玩</h2><h3>一個月的流程</h3><p>每名武將每月行動一次：徵兵、建設、登用或領軍出陣。不想管內政時按「全部委任」。都安排好後按「結束本月」，諸侯依序行動。</p><h3>打仗</h3><p>在城池的「出征」編組部隊，點藍色格行軍，點紅色目標攻擊。下方指令列可切換戰法與計略，消耗氣力。槍剋騎、騎剋弓、弓剋槍；森林與丘陵利於防守，渡河時最脆弱。守軍歸零，或城防歸零且守軍不足 1,000 時城池陷落。</p><h3>操作</h3><p>拖曳移動視角，點左上小地圖可快速跳轉，滾輪或雙指縮放，右鍵拖曳或雙指旋轉。進度會自動存在這個瀏覽器。</p><button class="primary">了解</button>`);
+    modal(`<h2>怎麼玩</h2><h3>一個月的流程</h3><p>每名武將每月行動一次：徵兵、建設、登用或領軍出陣。不想管內政時按「全部委任」。都安排好後按「結束本月」，諸侯依序行動。</p><h3>打仗</h3><p>在城池的「出征」編組部隊，點藍色格行軍，點紅色目標攻擊。下方指令列可切換戰法與計略，消耗氣力。槍剋騎、騎剋弓、弓剋槍；森林與丘陵利於防守，渡河時最脆弱。守軍歸零，或城防歸零且守軍不足 1,000 時城池陷落。</p><h3>單挑</h3><p>與敵軍相鄰時可「單挑」叫陣，近戰也有機會直接觸發。猛攻克蓄勢、架擋克猛攻、蓄勢克架擋；鬥志滿 2 可放絕招。每回合會提示敵將的架勢，我方智力越高，提示越可靠。敗者全隊氣力歸零、折損一成兵力，被打倒的武將還會負傷 3 個月。</p><h3>操作</h3><p>拖曳移動視角，點左上小地圖可快速跳轉，滾輪或雙指縮放，右鍵拖曳或雙指旋轉。進度會自動存在這個瀏覽器。</p><button class="primary">了解</button>`);
   }
   function officersDialog() {
     const list = S.officers.filter(o => o.f === S.player).sort((a, b) => b.lead + b.war + b.int + b.pol - a.lead - a.war - a.int - a.pol);
-    modal(`<h2>麾下武將（${list.length}）</h2><div class="people" style="grid-template-columns:repeat(auto-fill,minmax(108px,1fr))">${list.map(o => person(o, 'none', false, true, o.unit !== null ? '出陣中' : S.cities[o.city].name)).join('')}</div><h3>特技</h3><p class="note">${[...new Set(list.map(o => o.skill))].map(k => `${k}：${D.SKILLS[k]}`).join('　')}</p><button class="primary">關閉</button>`);
+    modal(`<h2>麾下武將（${list.length}）</h2><div class="people" style="grid-template-columns:repeat(auto-fill,minmax(108px,1fr))">${list.map(o => person(o, 'none', false, true, o.unit !== null ? '出陣中' : S.cities[o.city].name)).join('')}</div><h3>特技</h3><p class="note">${[...new Set(list.map(o => o.skill))].map(k => `${k}：${D.SKILLS[k]}`).join('　')}</p><div class="row"><button data-edit="1">能力編輯器</button><button class="primary">關閉</button></div>`, d => { if (d.edit) editOfficers(list); });
   }
+  // 自由調整麾下武將的能力與特技，隨戰局存檔
+  async function editOfficers(list) {
+    const num = (o, k, t) => ({ t, min: 1, max: 150, step: 5, get: () => o[k], set: v => { o[k] = v; } });
+    await Editor.open({ title: '能力編輯器', note: '改完立即生效並存檔。', save, who: list.map(o => ({ n: o.name, rows: [num(o, 'lead', '統率'), num(o, 'war', '武力'), num(o, 'int', '智力'), num(o, 'pol', '政治'), { t: '特技', opts: Object.entries(D.SKILLS).map(([k, d]) => [k, `${k}：${d}`]), get: () => o.skill, set: v => { o.skill = v; } }], reset: () => { [, o.lead, o.war, o.int, o.pol, o.skill] = D.OFFICERS[o.id]; } })) });
+    render(); officersDialog();
+  }
+  // 勝利後繼續征戰：清除結束狀態，部隊才能再下令
+  function resume() { S.over = null; save(); render(); }
   function overDialog() {
     const win = S.over === 'win';
     if (win) Sound.capture();
-    modal(`<h1>${win ? '霸業已成' : '旗幟傾頹'}</h1><p>${win ? `${C.date(S)}，${D.FACTIONS[S.player].ruler}坐擁 ${S.cities.filter(c => c.f === S.player).length} 城，天下歸心。` : `${D.FACTIONS[S.player].name}失去最後的城池。`}</p><div class="row"><button class="primary" data-n="1">再戰一局</button><button>${win ? '繼續征戰' : '留在地圖'}</button></div>`, d => { if (win) { S.over = null; save(); render(); } if (d.n) newDialog(); });
+    modal(`<h1>${win ? '霸業已成' : '旗幟傾頹'}</h1><p>${win ? `${C.date(S)}，${D.FACTIONS[S.player].ruler}坐擁 ${S.cities.filter(c => c.f === S.player).length} 城，天下歸心。` : `${D.FACTIONS[S.player].name}失去最後的城池。`}</p><div class="row"><button class="primary" data-n="1">再戰一局</button><button>${win ? '繼續征戰' : '留在地圖'}</button></div>`, d => { if (win) resume(); if (d.n) newDialog(); });
   }
 
   function start(state) {
-    S = C.upgrade(state); sel = null; home = false; deploying = false; V.clear(); V.season(S.turn % 12); render();
+    S = C.upgrade(state); const left = C.duelAbandon(S); if (left) save();
+    sel = null; home = false; deploying = false; V.clear(); V.season(S.turn % 12); render();
     const c = S.cities.find(x => x.f === S.player) || S.cities[0]; V.jump(c.q, c.r, phone() ? 17 : 19);
+    if (left) toast(left);
+    if (S.over) overDialog(); // 在結局畫面關閉網頁後重開
   }
   function boot(data) {
     setTimeout(() => {
       try { V.init(cv, $('labels'), C.buildMap(), drawMini); } catch (e) { $('loading').textContent = '此裝置無法啟用 3D 繪圖（WebGL），請改用其他瀏覽器。'; console.error(e); return; }
       $('loading').remove();
       const saved = (data && data.state) || load();
-      if (saved) { started = true; start(saved); } else { start(C.newGame('chi', 1)); newDialog(); }
+      // 存檔損壞時改開新局，避免停在空白畫面
+      try { if (saved) { start(saved); started = true; } } catch (e) { console.warn('存檔無法讀取', e); }
+      if (!started) { start(C.newGame('chi', 1)); newDialog(); }
     }, 30);
   }
   window.claude?.hot?.snapshot(() => (started ? { state: S } : {}));
