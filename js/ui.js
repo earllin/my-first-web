@@ -4,7 +4,7 @@
   const KEY = 'canglan-save-v1';
   const $ = id => document.getElementById(id);
   let S = null, sel = null, mode = 'attack', tab = 'dev', picked = [], buildAt = null, who = null;
-  let sortieType = 'spear', sortieTroops = 4000, dest = null, home = false, deploying = false;
+  let sortieType = 'spear', sortieTroops = 4000, dest = null, ratio = 0.5, home = false, deploying = false;
   let busy = false, skip = false, spd = 1, forecast = {};
   let queue = [];
   const FAST = 1.6;
@@ -86,7 +86,7 @@
       const others = S.cities.filter(x => x.f === S.player && x !== c);
       if (!others.length) return h + '<p class="note">只有一座城池，無處可調。</p>';
       if (!others.some(x => x.id === dest)) dest = others[0].id;
-      h += `<h3>移駐武將（可多選）</h3>${chooser(true)}<div class="row">前往 <select id="dest">${others.map(x => `<option value="${x.id}" ${x.id === dest ? 'selected' : ''}>${x.name}</option>`).join('')}</select> 攜帶 <select id="ratio"><option value="0">僅武將</option><option value="0.5" selected>兵金糧一半</option><option value="0.8">兵金糧八成</option></select></div><button class="primary wide" data-a="transfer" ${picked.length ? '' : 'disabled'}>出發</button>`;
+      h += `<h3>移駐武將（可多選）</h3>${chooser(true)}<div class="row">前往 <select id="dest">${others.map(x => `<option value="${x.id}" ${x.id === dest ? 'selected' : ''}>${x.name}</option>`).join('')}</select> 攜帶 <select id="ratio">${[[0, '僅武將'], [0.5, '兵金糧一半'], [0.8, '兵金糧八成']].map(([v, n]) => `<option value="${v}" ${v === ratio ? 'selected' : ''}>${n}</option>`).join('')}</select></div><button class="primary wide" data-a="transfer" ${picked.length ? '' : 'disabled'}>出發</button>`;
     }
     return h;
   }
@@ -235,11 +235,11 @@
     else if (a === 'demolish') { if (b.dataset.sure) return simple(C.demolish(S, c, buildAt)); b.dataset.sure = 1; b.innerHTML = '<b>確定拆除</b><small>再按一次</small>'; return; }
     else if (a === 'hire') return simple(C.hire(S, c, who, +v));
     else if (a === 'auto') { autoCity(c); save(); toast('已委任處理'); }
-    else if (a === 'transfer') { const k = +$('ratio').value, res = C.transfer(S, c, S.cities[dest], picked, c.troops * k, c.gold * k, c.food * k); if (res.ok) picked = []; return simple(res); }
+    else if (a === 'transfer') { const res = C.transfer(S, c, S.cities[dest], picked, c.troops * ratio, c.gold * ratio, c.food * ratio); if (res.ok) picked = []; return simple(res); }
     Sound.click(); render();
   });
   $('panel').addEventListener('input', e => { if (e.target.id === 'troops') { sortieTroops = +e.target.value; $('troops-v').textContent = fmt(sortieTroops); $('troops-l').textContent = fmt(selCity().troops - sortieTroops); } });
-  $('panel').addEventListener('change', e => { if (e.target.id === 'dest') dest = +e.target.value; });
+  $('panel').addEventListener('change', e => { if (e.target.id === 'dest') dest = +e.target.value; if (e.target.id === 'ratio') ratio = +e.target.value; });
   $('actions').addEventListener('click', e => { const b = e.target.closest('button'), u = selUnit(); if (!b || !u) return; if (b.dataset.m === 'rally') perform(() => C.scheme(S, u, 'rally')); else { mode = b.dataset.m; Sound.click(); render(); } });
 
   function clickHex(q, r) {
@@ -277,7 +277,7 @@
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('wheel', e => { e.preventDefault(); V.zoom(e.deltaY < 0 ? 0.89 : 1.12); }, { passive: false });
   addEventListener('keydown', e => {
-    if (e.key === 'Escape') { if (!$('modal').hidden) { if (S && started) $('modal').hidden = true; } else if (!busy && S) { sel = null; home = false; deploying = false; render(); } }
+    if (e.key === 'Escape') { if (!$('modal').hidden) { if (S && started) { $('modal').hidden = true; if (S.over === 'win' && !busy) resume(); } } else if (!busy && S) { sel = null; home = false; deploying = false; render(); } }
     if (!$('modal').hidden || busy || e.target.closest('select,input')) return;
     const k = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key]; if (k) { e.preventDefault(); V.pan(...k); }
   });
@@ -308,22 +308,27 @@
     const list = S.officers.filter(o => o.f === S.player).sort((a, b) => b.lead + b.war + b.int + b.pol - a.lead - a.war - a.int - a.pol);
     modal(`<h2>麾下武將（${list.length}）</h2><div class="people" style="grid-template-columns:repeat(auto-fill,minmax(108px,1fr))">${list.map(o => person(o, 'none', false, true, o.unit !== null ? '出陣中' : S.cities[o.city].name)).join('')}</div><h3>特技</h3><p class="note">${[...new Set(list.map(o => o.skill))].map(k => `${k}：${D.SKILLS[k]}`).join('　')}</p><button class="primary">關閉</button>`);
   }
+  // 勝利後繼續征戰：清除結束狀態，部隊才能再下令
+  function resume() { S.over = null; save(); render(); }
   function overDialog() {
     const win = S.over === 'win';
     if (win) Sound.capture();
-    modal(`<h1>${win ? '霸業已成' : '旗幟傾頹'}</h1><p>${win ? `${C.date(S)}，${D.FACTIONS[S.player].ruler}坐擁 ${S.cities.filter(c => c.f === S.player).length} 城，天下歸心。` : `${D.FACTIONS[S.player].name}失去最後的城池。`}</p><div class="row"><button class="primary" data-n="1">再戰一局</button><button>${win ? '繼續征戰' : '留在地圖'}</button></div>`, d => { if (win) { S.over = null; save(); render(); } if (d.n) newDialog(); });
+    modal(`<h1>${win ? '霸業已成' : '旗幟傾頹'}</h1><p>${win ? `${C.date(S)}，${D.FACTIONS[S.player].ruler}坐擁 ${S.cities.filter(c => c.f === S.player).length} 城，天下歸心。` : `${D.FACTIONS[S.player].name}失去最後的城池。`}</p><div class="row"><button class="primary" data-n="1">再戰一局</button><button>${win ? '繼續征戰' : '留在地圖'}</button></div>`, d => { if (win) resume(); if (d.n) newDialog(); });
   }
 
   function start(state) {
     S = C.upgrade(state); sel = null; home = false; deploying = false; V.clear(); V.season(S.turn % 12); render();
     const c = S.cities.find(x => x.f === S.player) || S.cities[0]; V.jump(c.q, c.r, phone() ? 17 : 19);
+    if (S.over) overDialog(); // 在結局畫面關閉網頁後重開
   }
   function boot(data) {
     setTimeout(() => {
       try { V.init(cv, $('labels'), C.buildMap(), drawMini); } catch (e) { $('loading').textContent = '此裝置無法啟用 3D 繪圖（WebGL），請改用其他瀏覽器。'; console.error(e); return; }
       $('loading').remove();
       const saved = (data && data.state) || load();
-      if (saved) { started = true; start(saved); } else { start(C.newGame('chi', 1)); newDialog(); }
+      // 存檔損壞時改開新局，避免停在空白畫面
+      try { if (saved) { start(saved); started = true; } } catch (e) { console.warn('存檔無法讀取', e); }
+      if (!started) { start(C.newGame('chi', 1)); newDialog(); }
     }, 30);
   }
   window.claude?.hot?.snapshot(() => (started ? { state: S } : {}));
