@@ -24,8 +24,8 @@ main{position:fixed;inset:0}
 #turnbox{white-space:nowrap;font-weight:700}
 #stage{position:relative;overflow:hidden;background:#0c2a33}
 #map{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
-#battle footer{display:flex;gap:16px;align-items:center;padding:10px 16px;background:var(--paper);border-top:3px solid var(--ink);min-height:122px}
-#info{flex:1;display:flex;gap:14px;align-items:center}
+#battle footer{display:flex;gap:16px;align-items:center;padding:10px 16px;background:var(--paper);border-top:3px solid var(--ink);height:132px}
+#info{flex:1;display:flex;gap:14px;align-items:center;overflow:hidden}
 #info canvas{width:78px;height:91px;border-radius:8px;border:2px solid var(--ink);flex:none}
 #info .t{font-size:19px;font-weight:700}
 #info small,small{font-size:14px;color:var(--mut);font-weight:400}
@@ -121,8 +121,8 @@ main{position:fixed;inset:0}
   #battle header{padding:5px 10px;gap:9px}
   #chapter{font-size:16px;display:block}#goal{font-size:14px}
   #turnbox{font-size:14px;text-align:right}
-  #battle footer{flex-direction:column;align-items:stretch;gap:8px;padding:8px 10px 10px}
-  #info{min-height:84px}#info canvas{width:66px;height:77px}
+  #battle footer{flex-direction:column;align-items:stretch;gap:8px;padding:8px 10px 10px;height:210px}
+  #info{line-height:1.35}#info canvas{width:66px;height:77px}
   #cmds{grid-template-columns:repeat(4,auto)}
   #cmds button{padding:4px 5px;font-size:15px}
   #camp>section{grid-template-columns:minmax(0,1fr)}
@@ -130,5 +130,5 @@ main{position:fixed;inset:0}
   #detail .top canvas{width:104px;height:121px}
   #face{height:38vh;bottom:172px;left:8px}#say{min-height:158px;bottom:14px;padding:12px 16px 30px}#line{font-size:18px}
 }
-@media(max-height:520px){#battle footer{min-height:0;padding:5px 12px;flex-direction:row}#info{min-height:0}#info canvas{display:none}#cmds{grid-template-columns:repeat(4,auto)}#face{bottom:112px}#say{min-height:100px;bottom:8px}#titlenav{grid-template-columns:1fr 1fr;width:330px}#titlebox{top:10px}#titlebox h1{font-size:44px}}
+@media(max-height:520px){#battle footer{height:118px;padding:5px 12px;flex-direction:row;align-items:center}#info{line-height:1.3}#info canvas{display:none}#cmds{grid-template-columns:repeat(4,auto)}#face{bottom:112px}#say{min-height:100px;bottom:8px}#titlenav{grid-template-columns:1fr 1fr;width:330px}#titlebox{top:10px}#titlebox h1{font-size:44px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

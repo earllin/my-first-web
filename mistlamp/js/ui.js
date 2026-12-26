@@ -113,7 +113,7 @@
   function clampCam(o) { const w = G.W * T * cam.z, h = G.H * T * cam.z; o.x = w <= mw ? (w - mw) / 2 : Math.max(0, Math.min(w - mw, o.x)); o.y = h <= mh ? (h - mh) / 2 : Math.max(0, Math.min(h - mh, o.y)); }
   let camTo = null;
   function center(x, y, now) { const o = { x: (x + .5) * T * cam.z - mw / 2, y: (y + .5) * T * cam.z - mh / 2 }; clampCam(o); if (now) { Object.assign(cam, o); camTo = null; } else camTo = o; }
-  const inView = (x, y) => { const X = (x + .5) * T * cam.z - cam.x, Y = (y + .5) * T * cam.z - cam.y; return X > 60 && Y > 60 && X < mw - 60 && Y < mh - 60; };
+  const inView = (x, y) => { const X = (x + .5) * T * cam.z - cam.x, Y = (y + .5) * T * cam.z - cam.y; const m = T * cam.z * .4; return X > m && Y > m && X < mw - m && Y < mh - m; };
   const look = (x, y) => { if (!inView(x, y)) center(x, y); };
 
   // ---- 主迴圈 ----
@@ -319,13 +319,13 @@
 
   // ---- 輸入 ----
   let drag = null; const cellAt = ev => { const r = map.getBoundingClientRect(); return [Math.floor((ev.clientX - r.left + cam.x) / (T * cam.z)), Math.floor((ev.clientY - r.top + cam.y) / (T * cam.z))]; };
-  map.onpointerdown = ev => { SOUND.init(); drag = { x: ev.clientX, y: ev.clientY, cx: cam.x, cy: cam.y, m: 0 }; try { map.setPointerCapture(ev.pointerId); } catch (q) { } };
+  map.onpointerdown = ev => { SOUND.init(); drag = { x: ev.clientX, y: ev.clientY, cx: cam.x, cy: cam.y, m: 0, cell: G ? cellAt(ev) : [-1, -1] }; try { map.setPointerCapture(ev.pointerId); } catch (q) { } };
   map.onpointermove = ev => {
-    if (drag) { const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 9) drag.m = 1; if (drag.m) { camTo = null; cam.x = drag.cx - dx; cam.y = drag.cy - dy; clampCam(cam); } return; }
+    if (drag) { const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; if (Math.hypot(dx, dy) > (ev.pointerType === 'mouse' ? 9 : 16) && (G.W * T * cam.z > mw + 1 || G.H * T * cam.z > mh + 1)) drag.m = 1; if (drag.m) { camTo = null; cam.x = drag.cx - dx; cam.y = drag.cy - dy; clampCam(cam); } return; }
     if (ev.pointerType !== 'mouse' || busy || !G) return; const [x, y] = cellAt(ev); if (!inside(x, y) || (x === cur.x && y === cur.y) || (view && (view.cells || view.menu))) return; cur = { x, y }; hover();
   };
   function hover() { if (view && view.R && !view.foe) { const n = view.R.get(key(cur.x, cur.y)); view.path = n && n.stop ? K.pathTo(G, view.R, cur.x, cur.y) : null; } const o = K.at(G, cur.x, cur.y); info(o || undefined); }
-  map.onpointerup = ev => { const d = drag; drag = null; if (d && !d.m) tap(...cellAt(ev)); }; map.onpointercancel = () => drag = null; map.oncontextmenu = ev => { ev.preventDefault(); if (!busy) cancel(); };
+  map.onpointerup = ev => { const d = drag; drag = null; if (d && !d.m) tap(...d.cell); }; map.onpointercancel = () => drag = null; map.oncontextmenu = ev => { ev.preventDefault(); if (!busy) cancel(); };
   addEventListener('keydown', ev => {
     if (!$('modal').hidden) return; if (keyTalk) { if (['Enter', ' '].includes(ev.key) && document.activeElement !== $('skip')) { ev.preventDefault(); keyTalk(); } if (ev.key === 'Escape') $('skip').click(); return; }
     if (mode !== 'battle' || !G) return; const M = $('menu'), k = ev.key, a = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
@@ -345,7 +345,13 @@
     if (a === 'd') { opt.duel = !opt.duel; saveOpt(); $('b-menu').onclick(); } if (a === 'f') { opt.fast = !opt.fast; saveOpt(); $('b-menu').onclick(); } if (a === 's') { SOUND.toggle(); $('b-menu').onclick(); } if (a === 'h') help();
     if (a === 'r' && await modal('<h2>重新挑戰本章</h2><p>本章目前的進度會消失。</p>', [['重新開始', 1, 1], ['取消', 0]]) && e === epoch) { G = K.startBattle(C); save(); enter(true); } if (a === 't') { while (view && (view.menu || view.cells)) cancel(); if (!busy) save(); title(); }
   };
-  addEventListener('resize', () => { if (mode === 'battle') { fit(); if (view && view.menu) place($('menu'), view.u); } });
+  // 舞台尺寸一變就重算，否則畫面會被拉伸，點擊座標跟著偏移
+  const stageSize = new ResizeObserver(() => {
+    if (mode !== 'battle' || !G) return; const r = $('stage').getBoundingClientRect(); if (!r.width || (r.width === mw && r.height === mh)) return;
+    const cx = (cam.x + mw / 2) / cam.z, cy = (cam.y + mh / 2) / cam.z; fit(); cam.x = cx * cam.z - mw / 2; cam.y = cy * cam.z - mh / 2; clampCam(cam); camTo = null;
+    if (view && view.menu && !$('menu').hidden) place($('menu'), view.u);
+  });
+  stageSize.observe($('stage'));
   addEventListener('pointerdown', () => SOUND.init());
 
   // ---- 啟動 ----
