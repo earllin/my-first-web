@@ -1,6 +1,8 @@
 // 遊戲主程式：輸入、選單、大地圖、戰鬥演出與劇情流程
 'use strict';
 const cv = document.getElementById('screen'), cx = cv.getContext('2d'), S = 3, VW = 256, VH = 224, KEY = 'beacon-courier-v1';
+// 介面固定以 256 寬排版並置中；FW 為隨視窗變寬的實際畫面寬，OX 為介面左側位移
+let FW = 256, OX = 0;
 let G = null, scene = 'boot', tick = 0, busy = true, fade = 0, turbo = 0;
 const wins = [], sleep = ms => new Promise(r => setTimeout(r, ms));
 const C = { win: '#241c2b', edge: '#e6cf96', edge2: '#8a5a34', txt: '#f6ecd2', dim: '#a5968c', hot: '#ff9a4a', good: '#9fd08a', bad: '#ff7a62' };
@@ -11,10 +13,11 @@ const waitKey = () => new Promise(r => { waiter = r; });
 function press(k) { Snd.unlock(); if (waiter) { const w = waiter; waiter = null; w(k); return; } if (scene === 'field' && !busy) { if (k === 'a') run(interact); if (k === 'b') run(menu); } if (scene === 'battle' && k === 'b') turbo = 0; }
 const hold = (d, on) => { const i = held.indexOf(d); if (i >= 0) held.splice(i, 1); if (on) held.unshift(d); };
 const KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', w: 'up', s: 'down', a: 'left', d: 'right', z: 'a', Enter: 'a', ' ': 'a', j: 'a', x: 'b', Escape: 'b', Backspace: 'b', k: 'b' };
-addEventListener('keydown', e => { const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (!k || e.ctrlKey || e.metaKey || (e.target.tagName === 'BUTTON' && k === 'a' && e.key !== 'z')) return; e.preventDefault(); if (k !== 'a' && k !== 'b') { if (!e.repeat) hold(k, 1); press(k); } else if (!e.repeat) press(k); });
+addEventListener('keydown', e => { const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (e.key.toLowerCase() === 'm' && !e.repeat && !e.ctrlKey && !e.metaKey) { Snd.unlock(); toggleSound(); return; } if (!k || e.ctrlKey || e.metaKey || (e.target.tagName === 'BUTTON' && k === 'a' && e.key !== 'z')) return; e.preventDefault(); if (k !== 'a' && k !== 'b') { if (!e.repeat) hold(k, 1); press(k); } else if (!e.repeat) press(k); });
 addEventListener('keyup', e => { const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k) hold(k, 0); });
 addEventListener('blur', () => { held.length = 0; });
-cv.addEventListener('pointerdown', e => { const r = cv.getBoundingClientRect(); tap = [(e.clientX - r.left) / r.width * VW, (e.clientY - r.top) / r.height * VH]; press('tap'); });
+cv.addEventListener('pointerdown', e => { const r = cv.getBoundingClientRect(); tap = [(e.clientX - r.left) / r.width * FW - OX, (e.clientY - r.top) / r.height * VH]; press('tap'); });
+const toggleSound = () => { Snd.on = !Snd.on; toast(Snd.on ? '音樂：開' : '音樂：關'); };
 async function run(f, ...a) { if (busy) return; busy = true; try { await f(...a); } catch (e) { console.error(e); wins.length = 0; } busy = false; }
 
 // ---------- 繪字與視窗 ----------
@@ -167,10 +170,10 @@ async function refill() { let need = 0; if (!G.vol) return notice('沒有義勇�
 const line5 = (sel) => { panel(92, 4, 160, 180); G.party.forEach((p, i) => { const c = CHARS[p.id], y = 9 + i * 34; if (sel === i) rect(95, y - 2, 154, 34, '#5b2a2c'); cx.drawImage(Art.walker(c.look, 'down', 0), 98, y + 4); text(c.n, 119, y); text(p.tp + '', 206, y, p.tp < maxTp(p) * .3 ? C.bad : C.txt, 'right'); text('/' + maxTp(p), 246, y, C.dim, 'right'); text(WEAPONS[p.w].n + ' ' + ARMORS[p.a].n, 119, y + 14, C.dim); bar(119, y + 28, 126, p.tp / maxTp(p)); }); };
 async function menu() {
   Snd.fx('ok'); let i = 0; const w = open(() => { line5(); panel(4, 142, 86, 42); text('等級', 11, 147, C.hot); text(G.lv + '', 83, 147, C.txt, 'right'); text('升級', 11, 163, C.hot); text(R.need(G.lv) - G.xp + '', 83, 163, C.txt, 'right'); panel(4, 187, 248, 34); [['金', G.gold], ['糧', G.food], ['義勇', G.vol], ['策力', G.sp]].forEach(([a, b], k) => { const x = [12, 80, 134, 200][k]; text(a, x, 191, C.hot); text(b + '', x, 205); }); });
-  while ((i = await choose(['武將', '道具', '計策', '補兵', '編隊', '陣形', '輿圖', '存檔'].map(t => ({ t })), { x: 4, y: 4, w: 86, idx: i })) >= 0) {
+  while ((i = await choose(['武將', '道具', '計策', '補兵', '編隊', '陣形', '輿圖', '系統'].map(t => ({ t })), { x: 4, y: 4, w: 86, idx: i })) >= 0) {
     if (i === 0) await officers(); if (i === 1) { if (await bag() === 'exit') break; } if (i === 2) await fieldSkill(); if (i === 3) await refill(); if (i === 4) await roster();
     if (i === 5) { const k = await choose(FORM_KEYS.map(k => ({ t: FORMS[k].n, r: k === G.form ? '現用' : '' })), { x: 40, y: 60, w: 110, idx: FORM_KEYS.indexOf(G.form), title: '平時陣形', side: (_, j) => { const f = FORMS[FORM_KEYS[j]]; panel(4, 187, 248, 34); text(f.d + '，剋制' + FORMS[f.beats].n, 14, 197); } }); if (k >= 0) G.form = FORM_KEYS[k]; }
-    if (i === 6) await chain(true); if (i === 7) { const r = await choose([{ t: '存檔' }, { t: '回標題' }], { x: 40, y: 80, w: 100 }); if (r === 0) await notice(save() ? '進度已存檔。' : '瀏覽器不允許存檔。'); if (r === 1 && await ask('未存檔的進度會遺失。回到標題？', '回標題', '取消')) { close(w); setTimeout(title, 30); return; } }
+    if (i === 6) await chain(true); if (i === 7) { const r = await choose([{ t: '存檔' }, { t: '音樂', r: Snd.on ? '開' : '關' }, { t: '回標題' }], { x: 40, y: 80, w: 100 }); if (r === 0) await notice(save() ? '進度已存檔。' : '瀏覽器不允許存檔。'); if (r === 1) toggleSound(); if (r === 2 && await ask('未存檔的進度會遺失。回到標題？', '回標題', '取消')) { close(w); setTimeout(title, 30); return; } }
   }
   close(w);
 }
@@ -188,7 +191,7 @@ async function roster() { if (!G.bench.length) return notice('目前沒有待命
 // 輿圖：顯示四臺烽火的進度
 async function chain(plain) {
   const W = getMap('world'), col = { '^': '#7d6a5c', '~': '#2d7d86', T: '#7f8a3e', ',': '#c9a840', _: '#e2bd80', '=': '#a8733f' }, img = Art.make(64, 56, ({ p }) => W.g.forEach((r, y) => r.forEach((c, x) => p(x, y, col[c] || '#b3ab55'))));
-  const w = open(() => { rect(0, 0, VW, VH, '#31222a'); rect(29, 17, 198, 174, C.edge2); cx.drawImage(img, 32, 20, 192, 168); for (const [k, [x, y]] of Object.entries(W.poi)) { const X = 32 + x * 3, Y = 20 + y * 3; if (LAMPS[k]) { rect(X - 2, Y - 1, 7, 6, INK); if (G.flags[k]) cx.drawImage(Art.flame(tick >> 3), X - 5, Y - 13); } else rect(X - 2, Y - 2, 7, 7, '#b5402a'); shadow((LAMPS[k] || TOWNS[k]).n, X + 1, Y + 6, LAMPS[k] ? (G.flags[k] ? '#ffc86a' : '#d8ccc0') : '#fff', 'center'); } if (G.map === 'world' && tick % 30 < 20) { rect(32 + G.x * 3 - 1, 20 + G.y * 3 - 1, 5, 5, '#fff'); } text('荊州輿圖', 128, 2, C.edge, 'center'); const n = ['l1', 'l2', 'l3', 'l4'].filter(k => G.flags[k]).length; text(`烽臺已明 ${n} / 4`, 128, 202, C.hot, 'center'); });
+  const w = open(() => { rect(-OX, 0, FW, VH, '#31222a'); rect(29, 17, 198, 174, C.edge2); cx.drawImage(img, 32, 20, 192, 168); for (const [k, [x, y]] of Object.entries(W.poi)) { const X = 32 + x * 3, Y = 20 + y * 3; if (LAMPS[k]) { rect(X - 2, Y - 1, 7, 6, INK); if (G.flags[k]) cx.drawImage(Art.flame(tick >> 3), X - 5, Y - 13); } else rect(X - 2, Y - 2, 7, 7, '#b5402a'); shadow((LAMPS[k] || TOWNS[k]).n, X + 1, Y + 6, LAMPS[k] ? (G.flags[k] ? '#ffc86a' : '#d8ccc0') : '#fff', 'center'); } if (G.map === 'world' && tick % 30 < 20) { rect(32 + G.x * 3 - 1, 20 + G.y * 3 - 1, 5, 5, '#fff'); } text('荊州輿圖', 128, 2, C.edge, 'center'); const n = ['l1', 'l2', 'l3', 'l4'].filter(k => G.flags[k]).length; text(`烽臺已明 ${n} / 4`, 128, 202, C.hot, 'center'); });
   if (!plain) Snd.fx('level'); await sleep(200); for (;;) if ('a b tap'.includes(await waitKey())) break; close(w);
 }
 
@@ -197,20 +200,20 @@ let B = null, shake = 0, bmsg = '', bfx = [], target = null, active = null, bg =
 const upos = u => { if (!u.side) { const i = B.a.indexOf(u); return [46 + (i % 2) * 28, 23 + i * 17, 1]; } const i = B.f.indexOf(u), n = B.f.length; if (u.boss) return [n > 1 ? 118 : 138, 42, 2]; const y = n === 1 ? 60 : n === 2 ? 34 + i * 48 : n === 3 ? 25 + i * 35 : 23 + i * 24; return [n > 1 && B.f.some(f => f.boss) ? 208 : 184 - (i % 2) * 28, y, 1]; };
 function drawBg() {
   const z = G.map === 'world' ? M.zone(G.x, G.y) : M.dark ? 'dark' : 'town';
-  return Art.make(256, 140, ({ p, poly }) => {
+  return Art.make(448, 140, ({ p, poly }) => {
     const r = rng(z.charCodeAt(0) + G.map.length), dark = z === 'dark';
-    if (dark) { p(0, 0, '#3a3142', 256, 140); for (let y = 0; y < 46; y += 8) for (let x = (y / 8 % 2) * -10; x < 256; x += 20) { p(x, y, '#5f535c', 19, 7); p(x, y, '#77686b', 19, 1); } p(0, 46, '#241c2b', 256, 2); p(0, 48, '#5b5160', 256, 92); for (let y = 50; y < 140; y += 12) { p(0, y, '#4a4150', 256, 1); for (let x = (y % 24) * 2; x < 256; x += 44) p(x, y, '#4a4150', 1, 12); } for (const x of [40, 128, 216]) { p(x - 3, 20, '#8a6a3c', 6, 3); p(x - 1, 23, '#5a4428', 2, 10); } }
+    if (dark) { p(0, 0, '#3a3142', 448, 140); for (let y = 0; y < 46; y += 8) for (let x = (y / 8 % 2) * -10; x < 448; x += 20) { p(x, y, '#5f535c', 19, 7); p(x, y, '#77686b', 19, 1); } p(0, 46, '#241c2b', 448, 2); p(0, 48, '#5b5160', 448, 92); for (let y = 50; y < 140; y += 12) { p(0, y, '#4a4150', 448, 1); for (let x = (y % 24) * 2; x < 448; x += 44) p(x, y, '#4a4150', 1, 12); } for (const x of [40, 132, 224, 316, 408]) { p(x - 3, 20, '#8a6a3c', 6, 3); p(x - 1, 23, '#5a4428', 2, 10); } }
     else {
-      const sky = z === 'b' ? ['#e8a35c', '#f0bd78', '#f6d79c'] : z === 'e' ? ['#6b3a4a', '#a8504a', '#e08a4c'] : ['#8fc0b4', '#b6d2b4', '#e6dfb4']; p(0, 0, sky[0], 256, 14); p(0, 14, sky[1], 256, 14); p(0, 28, sky[2], 256, 22); for (let x = 0; x < 256; x += 2) { p(x, 14, sky[0]); p(x + 1, 28, sky[1]); }
-      for (let i = 0; i < 9; i++) { const x = i * 34 - 20 + r() * 14, h = 14 + r() * 18; poly([[x - 26, 48], [x, 48 - h], [x + 28, 48]], i % 2 ? '#8b8a6c' : '#7a7d68'); } if (z !== 'a') { p(0, 42, '#3f98a0', 256, 6); for (let i = 0; i < 24; i++) p(r() * 250, 42 + r() * 5, '#8fd0c8', 6, 1); }
-      p(0, 47, '#7f7a36', 256, 2); p(0, 48, '#a9a24a', 256, 92); for (let i = 0; i < 260; i++) p(r() * 256, 50 + r() * 88, r() > .5 ? '#97913f' : '#bdb35a', 2 + r() * 4, 1); for (let i = 0; i < 26; i++) { const x = r() * 256, y = 54 + r() * 80; p(x, y, '#8a8238', 1, 3); p(x + 2, y - 1, '#8a8238', 1, 4); } poly([[90, 48], [150, 48], [200, 140], [40, 140]], '#c9a361'); for (let i = 0; i < 60; i++) p(70 + r() * 110, 52 + r() * 86, r() > .5 ? '#bd8f52' : '#d8b678', 4, 1);
-      for (const x of [6, 26, 226, 244]) { p(x + 4, 42, '#5a3a26', 2, 7); poly([[x - 3, 40], [x, 32], [x + 5, 29], [x + 10, 32], [x + 13, 40], [x + 5, 44]], x % 4 ? '#c4532c' : '#d98a32'); }
+      const sky = z === 'b' ? ['#e8a35c', '#f0bd78', '#f6d79c'] : z === 'e' ? ['#6b3a4a', '#a8504a', '#e08a4c'] : ['#8fc0b4', '#b6d2b4', '#e6dfb4']; p(0, 0, sky[0], 448, 14); p(0, 14, sky[1], 448, 14); p(0, 28, sky[2], 448, 22); for (let x = 0; x < 448; x += 2) { p(x, 14, sky[0]); p(x + 1, 28, sky[1]); }
+      for (let i = 0; i < 15; i++) { const x = i * 34 - 20 + r() * 14, h = 14 + r() * 18; poly([[x - 26, 48], [x, 48 - h], [x + 28, 48]], i % 2 ? '#8b8a6c' : '#7a7d68'); } if (z !== 'a') { p(0, 42, '#3f98a0', 448, 6); for (let i = 0; i < 42; i++) p(r() * 442, 42 + r() * 5, '#8fd0c8', 6, 1); }
+      p(0, 47, '#7f7a36', 448, 2); p(0, 48, '#a9a24a', 448, 92); for (let i = 0; i < 460; i++) p(r() * 448, 50 + r() * 88, r() > .5 ? '#97913f' : '#bdb35a', 2 + r() * 4, 1); for (let i = 0; i < 46; i++) { const x = r() * 448, y = 54 + r() * 80; p(x, y, '#8a8238', 1, 3); p(x + 2, y - 1, '#8a8238', 1, 4); } poly([[186, 48], [246, 48], [296, 140], [136, 140]], '#c9a361'); for (let i = 0; i < 60; i++) p(166 + r() * 110, 52 + r() * 86, r() > .5 ? '#bd8f52' : '#d8b678', 4, 1);
+      for (const x of [12, 38, 70, 102, 122, 322, 340, 372, 398, 424]) { p(x + 4, 42, '#5a3a26', 2, 7); poly([[x - 3, 40], [x, 32], [x + 5, 29], [x + 10, 32], [x + 13, 40], [x + 5, 44]], x % 4 ? '#c4532c' : '#d98a32'); }
     }
   });
 }
 function drawBattle() {
   cx.save(); if (shake > 0) { cx.translate((shake % 2 ? 1 : -1) * Math.min(3, shake), 0); shake -= .5; }
-  cx.drawImage(bg, 0, 0);
+  cx.drawImage(bg, -96, 0);
   const all = [...B.a, ...B.f].filter(u => u.tp > 0 || u.fall > 0).sort((a, b) => upos(a)[1] - upos(b)[1]);
   for (const u of all) {
     const [x, y, z] = upos(u), dx = (u.lunge || 0) * (u.side ? -1 : 1), k = Art.fighter(u.look, u.pose ? 1 : 0), foot = y + 39 * z; u.shown = (u.shown ?? u.tp) + (u.tp - (u.shown ?? u.tp)) * .15;
@@ -223,8 +226,8 @@ function drawBattle() {
     if (u === active) shadow('▼', x + 20 * z, y - 12 + (tick >> 3 & 1), C.hot, 'center'); if (target?.includes(u)) shadow('▼', x + 20 * z, y - 11 + (tick >> 3 & 1), '#fff', 'center');
   }
   bfx = bfx.filter(f => f.draw(f.t++) !== false); cx.restore();
-  rect(0, 138, 256, 86, INK); panel(0, 139, 140, 85); B.a.forEach((u, i) => { const y = 143 + i * 15; if (u === active) rect(4, y, 132, 15, '#5b2a2c'); u.shown = u.shown ?? u.tp; text(u.n, 8, y + 1, u.tp > 0 ? C.txt : C.dim); text(Math.round(u.shown) + '', 80, y + 1, u.tp <= 0 ? C.dim : u.tp < u.max * .3 ? C.bad : C.txt, 'right'); bar(86, y + 6, 46, u.shown / u.max); });
-  if (!wins.length) { panel(141, 139, 115, 85); const e = R.edge(B, 0); text('我', 150, 145, C.dim); text(FORMS[B.form[0]].n, 166, 145); text(e > 0 ? '優勢' : e < 0 ? '劣勢' : '相持', 222, 145, e > 0 ? C.good : e < 0 ? C.bad : C.dim); text('敵', 150, 161, C.dim); text(FORMS[B.form[1]].n, 166, 161); text('策力', 150, 177, C.dim); text(B.sp + '', 182, 177); if (turbo) text('委任中', 150, 200, C.hot); if (turbo) text('按 B 停', 196, 200, C.dim); }
+  rect(-OX, 138, FW, 86, INK); panel(0, 139, 140, 85); B.a.forEach((u, i) => { const y = 143 + i * 15; if (u === active) rect(4, y, 132, 15, '#5b2a2c'); u.shown = u.shown ?? u.tp; text(u.n, 8, y + 1, u.tp > 0 ? C.txt : C.dim); text(Math.round(u.shown) + '', 80, y + 1, u.tp <= 0 ? C.dim : u.tp < u.max * .3 ? C.bad : C.txt, 'right'); bar(86, y + 6, 46, u.shown / u.max); });
+  if (!wins.length) { panel(141, 139, 115, 85); const e = R.edge(B, 0); text('我', 150, 145, C.dim); text(FORMS[B.form[0]].n, 166, 145); text(e > 0 ? '優勢' : e < 0 ? '劣勢' : '相持', 222, 145, e > 0 ? C.good : e < 0 ? C.bad : C.dim); text('敵', 150, 161, C.dim); text(FORMS[B.form[1]].n, 166, 161); text('策力', 150, 177, C.dim); text(B.sp + '', 182, 177); if (turbo) text('委任中', 150, 200, C.hot); if (turbo) text('取消鍵停', 190, 200, C.dim); }
   if (bmsg) { panel(4, 2, 248, 22); text(bmsg, 128, 7, C.txt, 'center'); }
 }
 const T_ = ms => sleep(turbo ? ms * .35 : ms);
@@ -289,17 +292,18 @@ async function battle(foes, boss) {
 // ---------- 標題與結局 ----------
 let endT = 0;
 function river(red) { // 夜江與烽臺剪影
-  const sky = red ? ['#4a1c2c', '#8c2f34', '#d8582f', '#f09a42'] : ['#1f3f48', '#2d6068', '#5d9088', '#e0b478']; [0, 44, 80, 108].forEach((y, i) => { rect(0, y, 256, 50, sky[i]); cx.fillStyle = sky[i]; for (let x = 0; x < 256; x += 4) cx.fillRect(x, y - 2, 2, 2); });
+  const sky = red ? ['#4a1c2c', '#8c2f34', '#d8582f', '#f09a42'] : ['#1f3f48', '#2d6068', '#5d9088', '#e0b478']; [0, 44, 80, 108].forEach((y, i) => { rect(-OX, y, FW, 50, sky[i]); cx.fillStyle = sky[i]; for (let x = -OX; x < FW - OX; x += 4) cx.fillRect(x, y - 2, 2, 2); });
   if (!red) { cx.fillStyle = '#f6e2b0'; cx.beginPath(); cx.fillRect(224, 12, 16, 20); cx.fillRect(222, 14, 20, 16); }
-  const hill = (b, h, c, o) => { cx.fillStyle = c; for (let x = 0; x < 256; x += 2) { const y = b - Math.abs(Math.sin((x + o) / 41)) * h - Math.sin(x / 13 + o) * 3; cx.fillRect(x, y | 0, 2, 150 - y); } }; hill(138, 34, red ? '#5c2230' : '#3a6a66', 30); hill(144, 20, red ? '#3f1a28' : '#244a4c', 80);
-  rect(0, 142, 256, 82, red ? '#6b2632' : '#1b4750'); for (let i = 0; i < 46; i++) { const x = (i * 53 + tick * (.1 + i % 3 * .06)) % 270 - 10, y = 145 + (i * 29) % 76; rect(x | 0, y, 6 + i % 9, 1, red ? '#e08a4c' : i % 4 ? '#3f8a90' : '#c9a86a'); }
+  const hill = (b, h, c, o) => { cx.fillStyle = c; for (let x = -OX; x < FW - OX; x += 2) { const y = b - Math.abs(Math.sin((x + o) / 41)) * h - Math.sin(x / 13 + o) * 3; cx.fillRect(x, y | 0, 2, 150 - y); } }; hill(138, 34, red ? '#5c2230' : '#3a6a66', 30); hill(144, 20, red ? '#3f1a28' : '#244a4c', 80);
+  rect(-OX, 142, FW, 82, red ? '#6b2632' : '#1b4750'); for (let i = 0; i < 80; i++) { const x = (i * 53 + tick * (.1 + i % 3 * .06)) % (FW + 20) - 10 - OX, y = 145 + (i * 29) % 76; rect(x | 0, y, 6 + i % 9, 1, red ? '#e08a4c' : i % 4 ? '#3f8a90' : '#c9a86a'); }
 }
 const tower = (x, y, z, lit) => { cx.fillStyle = INK; for (let i = 0; i < 26 * z; i++) { const w = (10 + i / z * .32) * z; cx.fillRect(x - w / 2, y - 26 * z + i, w, 1); } cx.fillRect(x - 8 * z, y - 28 * z, 16 * z, 3 * z); for (const i of [-8, -2, 4]) cx.fillRect(x + i * z, y - 31 * z, 4 * z, 3 * z); if (lit) cx.drawImage(Art.flame((tick >> 3) + x), x - 6 * z, y - 43 * z, 12 * z, 14 * z); };
 function drawTitle() { river(); tower(222, 138, 1, tick > 60); tower(178, 132, .5, tick > 100); tower(150, 128, .5, tick > 140); tower(40, 170, 2, 1); cx.drawImage(Art.fighter(CHARS.qinghe.look, tick >> 5 & 1), 84, 134, 66, 60); cx.save(); cx.translate(128, 30); cx.scale(4, 4); for (const [i, j] of [[-.75, 0], [.75, 0], [0, .75], [0, -.75], [.75, 1.25]]) text('烽燈行', i, -1 + j, INK, 'center'); text('烽燈行', 0, -1, '#ffd98a', 'center'); cx.restore(); shadow('荊州驛卒．建安十三年', 128, 82, '#fff', 'center'); }
-async function title() {
+async function title(at0 = 0) {
   scene = 'title'; busy = true; wins.length = 0; fade = 0; tick = 0; Snd.play('title'); const s = load();
-  const i = await choose([...(s ? [{ t: '繼續旅程', r: s.lv + ' 級' }] : []), { t: '新的旅程' }, { t: '操作說明' }], { x: 120, y: 158, w: 130, must: 1 }), k = i + (s ? 0 : 1);
-  if (k === 2) { await notice('方向鍵／WASD：移動與選擇\nZ 或 Enter：確定、調查\nX 或 Esc：選單、取消\n觸控：按鍵或直接點選項目\n兵力越多，攻擊越強\n陣形相剋與弱點是致勝關鍵'); return title(); }
+  const i = await choose([...(s ? [{ t: '繼續旅程', r: s.lv + ' 級' }] : []), { t: '新的旅程' }, { t: '操作說明' }, { t: '音樂', r: Snd.on ? '開' : '關' }], { x: 120, y: s ? 150 : 158, w: 130, must: 1, idx: at0 }), k = i + (s ? 0 : 1);
+  if (k === 3) { toggleSound(); return title(i); }
+  if (k === 2) { await notice('方向鍵／WASD：移動與選擇\nZ 或 Enter：確定、調查\nX 或 Esc：選單、取消　M：音樂\n觸控：按鍵或直接點選項目\n兵力越多，攻擊越強\n陣形相剋與弱點是致勝關鍵'); return title(); }
   if (k === 0) { G = s; await fadeTo(1); enter(G.map, G.x, G.y); scene = 'field'; await fadeTo(0); busy = false; return; }
   if (s && !await ask('開始新旅程，下次存檔會蓋過舊進度。', '開始', '返回')) return title();
   await fadeTo(1); fresh(); scene = 'intro'; Snd.play('tower'); await fadeTo(0);
@@ -312,29 +316,32 @@ async function ending() {
   await notice(`《烽燈行》　全劇終\n\n最終等級 ${G.lv}　行軍 ${G.steps} 步\n同行武將 ${G.party.length + G.bench.length} 名\n\n感謝遊玩！`); G.flags.done = 1; await fadeTo(1); rest(); enter('xiakou', null, null, 'up'); save(); await title();
 }
 const boat = (x, y, i) => { cx.fillStyle = INK; for (let k = 0; k < 7; k++) cx.fillRect(x + k, y + k, 44 - k * 2, 1); cx.fillRect(x + 8, y - 8, 26, 8); cx.fillRect(x + 20, y - 30, 2, 24); cx.fillStyle = '#7a2a2c'; cx.fillRect(x + 11, y - 28, 20, 14); for (let k = 0; k < 4; k++) cx.drawImage(Art.flame((tick >> 3) + k + i), x + k * 10, y - 18 - (k % 2) * 9, 14, 18); };
-function drawEnd() { river(1); for (const [x, y, z] of [[24, 136, .5], [92, 132, .5], [168, 134, .5], [232, 138, 1]]) tower(x, y, z, 1); [[4, 172], [70, 160], [136, 174], [204, 162]].forEach(([x, y], i) => boat(x, y + Math.sin(tick / 30 + i) * 1.5 | 0, i)); for (let i = 0; i < 40; i++) rect((i * 67 + tick * .6) % 256, (i * 41 + 400 - tick * (.4 + i % 4 * .2) % 224) % 224, 1, 1, i % 2 ? '#ffc86a' : '#f0835a'); }
+function drawEnd() { river(1); for (const [x, y, z] of [[24, 136, .5], [92, 132, .5], [168, 134, .5], [232, 138, 1]]) tower(x, y, z, 1); [[4, 172], [70, 160], [136, 174], [204, 162]].forEach(([x, y], i) => boat(x, y + Math.sin(tick / 30 + i) * 1.5 | 0, i)); for (const [x, y, i] of [[-78, 166, 5], [288, 170, 6]]) boat(x, y, i); for (let i = 0; i < 64; i++) rect((i * 97.3 + tick * .6) % FW - OX | 0, (i * 41 + 400 - tick * (.4 + i % 4 * .2) % 224) % 224, 1, 1, i % 2 ? '#ffc86a' : '#f0835a'); }
 
 // ---------- 場景繪製 ----------
 const dark = (() => { let m; return () => m ??= Art.make(512, 448, ({ p }) => { for (let y = 0; y < 448; y += 2) for (let x = 0; x < 512; x += 2) { const d = Math.hypot(x - 256, y - 224) / 105; if (d > .72) { const q = (x / 2 + y / 2) % 2; if (d > 1.12 || (d > .9 ? q || (x / 2) % 2 : q)) p(x, y, '#1a1322', 2, 2); } } }); })();
 function drawField() {
   const [i, j] = mv ? DIR[G.dir] : [0, 0], t = mv ? mv.t : 0, px = (G.x + i * t) * 16, py = (G.y + j * t) * 16, W = M.w * 16, H = M.h * 16;
-  const cl = (v, s, m) => s <= m ? (s - m) / 2 : Math.max(0, Math.min(s - m, v)), ox = Math.round(cl(px - 120, W, VW)), oy = Math.round(cl(py - 104, H, VH)); rect(0, 0, VW, VH, M.dark ? '#1a1322' : '#3d5a3a');
+  const cl = (v, s, m) => s <= m ? (s - m) / 2 : Math.max(0, Math.min(s - m, v)), ox = Math.round(cl(px - FW / 2 + 8, W, FW)), oy = Math.round(cl(py - 104, H, VH)); rect(0, 0, FW, VH, M.dark ? '#1a1322' : '#3d5a3a');
   const f = (tick >> 5) & 1; const x0 = Math.floor(ox / 16), y0 = Math.floor(oy / 16);
-  for (let y = y0; y <= y0 + 14; y++) for (let x = x0; x <= x0 + 16; x++) { let c = at(x, y); if (!c) continue; if (c === 'C' && G.opened[G.map + '/' + x + ',' + y]) c = 'O'; cx.drawImage(Art.tile(c, (x * 7 + y * 13 + (x * y) % 5) % 7, c === '~' ? f : 0, M.dark ? 1 : 0), x * 16 - ox, y * 16 - oy); if (c === 'D' || c === 'S') { if (c === 'S') text({ inn: '宿', shop: '貨', arms: '武', muster: '兵' }[M.doors[x - 1 + ',' + y]], x * 16 - ox + 8, y * 16 - oy + 2, '#4a1f1c', 'center'); } }
+  for (let y = y0; y <= y0 + 14; y++) for (let x = x0; x <= x0 + Math.ceil(FW / 16); x++) { let c = at(x, y); if (!c) continue; if (c === 'C' && G.opened[G.map + '/' + x + ',' + y]) c = 'O'; cx.drawImage(Art.tile(c, (x * 7 + y * 13 + (x * y) % 5) % 7, c === '~' ? f : 0, M.dark ? 1 : 0), x * 16 - ox, y * 16 - oy); if (c === 'D' || c === 'S') { if (c === 'S') text({ inn: '宿', shop: '貨', arms: '武', muster: '兵' }[M.doors[x - 1 + ',' + y]], x * 16 - ox + 8, y * 16 - oy + 2, '#4a1f1c', 'center'); } }
   const lamp = G.map.split(':')[0]; if (M.boss && G.flags[lamp]) cx.drawImage(Art.flame(tick >> 3), 7 * 16 + 2 - ox, 3 * 16 - 6 - oy); if (G.map === 'world') for (const k in LAMPS) if (G.flags[k]) cx.drawImage(Art.flame(tick >> 3), M.poi[k][0] * 16 + 2 - ox, M.poi[k][1] * 16 - 10 - oy);
   const L = []; for (const n of M.npcs || []) if (!(n.hide && G.flags[n.hide])) L.push([n.x * 16, n.y * 16, CHARS[n.look]?.look || T[n.look], n.face || 'down', tick >> 5 & 1]); const b = bossHere(); if (b) L.push([b[0] * 16, b[1] * 16, FOES[LAMPS[lamp].boss].look, 'down', tick >> 5 & 1]);
   if (M.town || M.dark) trail.slice(0, 1).forEach((q, k) => { const p = G.party[1]; if (!p) return; const n = k ? trail[k - 1] : [G.x, G.y], x = q[0] + (n[0] - q[0]) * t, y = q[1] + (n[1] - q[1]) * t; L.push([x * 16, y * 16, CHARS[p.id].look, mv ? q[2] : G.dir, mv ? tick >> 3 & 1 : 0]); });
   L.push([px, py, CHARS.qinghe.look, G.dir, mv ? tick >> 3 & 1 : 0, 1]); L.sort((a, b) => a[1] - b[1]);
   for (const [x, y, k, d, fr] of L) { cx.fillStyle = 'rgba(29,22,32,.3)'; cx.fillRect(Math.round(x - ox) + 3, Math.round(y - oy) + 13, 10, 3); cx.drawImage(Art.walker(k, d, fr), Math.round(x - ox), Math.round(y - oy) - 3); }
-  if (M.dark && !G.flags[lamp]) cx.drawImage(dark(), Math.round(px - ox + 8 - 256), Math.round(py - oy + 8 - 224));
+  if (M.dark && !G.flags[lamp]) { const mx = Math.round(px - ox + 8 - 256); cx.drawImage(dark(), mx, Math.round(py - oy + 8 - 224)); if (mx > 0) rect(0, 0, mx, VH, '#1a1322'); if (mx + 512 < FW) rect(mx + 512, 0, FW - mx - 512, VH, '#1a1322'); }
+}
+function drawToast() {
   if (toastT > 0) { toastT--; const w = width(toastS) + 24; panel(128 - w / 2 | 0, 8, w | 0, 24); text(toastS, 128, 14, C.edge, 'center'); }
 }
 let last = 0, acc = 0;
 function frame(now) {
   requestAnimationFrame(frame); acc = Math.min(acc + now - last, 100); last = now; if (acc < 1000 / 60 - 1) return; let n = 0; while (acc >= 1000 / 60 - 1 && n++ < 6) { acc -= 1000 / 60; tick++; moveField(); } if (acc < 0) acc = 0;
   cx.setTransform(S, 0, 0, S, 0, 0); cx.imageSmoothingEnabled = false;
-  if (scene === 'title') drawTitle(); else if (scene === 'field') { cx.save(); if (shake > 0) { cx.translate(shake % 2 ? 1 : -1, 0); shake -= .25; } drawField(); cx.restore(); } else if (scene === 'battle') drawBattle(); else if (scene === 'end') drawEnd(); else if (scene === 'intro') { river(); tower(222, 138, 1); tower(178, 132, .5); tower(40, 170, 2); } else rect(0, 0, VW, VH, INK);
-  for (const w of wins) w.draw(); if (fade > 0) { cx.fillStyle = `rgba(20,12,22,${fade})`; cx.fillRect(0, 0, VW, VH); }
+  if (scene !== 'field') cx.translate(OX, 0);
+  if (scene === 'title') drawTitle(); else if (scene === 'field') { cx.save(); if (shake > 0) { cx.translate(shake % 2 ? 1 : -1, 0); shake -= .25; } drawField(); cx.restore(); cx.translate(OX, 0); } else if (scene === 'battle') drawBattle(); else if (scene === 'end') drawEnd(); else if (scene === 'intro') { river(); tower(222, 138, 1); tower(178, 132, .5); tower(40, 170, 2); } else rect(-OX, 0, FW, VH, INK);
+  for (const w of wins) w.draw(); drawToast(); if (fade > 0) { cx.fillStyle = `rgba(20,12,22,${fade})`; cx.fillRect(-OX, 0, FW, VH); }
 }
 
 // ---------- 觸控按鍵 ----------
@@ -344,9 +351,17 @@ function frame(now) {
   const calc = e => { const r = pad.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2; if (Math.hypot(x, y) < r.width * .1) return; set(Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : y > 0 ? 'down' : 'up'); };
   pad.addEventListener('pointerdown', e => { e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch { } calc(e); }); pad.addEventListener('pointermove', e => { if (cur) calc(e); }); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) pad.addEventListener(t, () => set(null));
   for (const k of ['a', 'b']) { const b = document.getElementById('btn-' + k); b.addEventListener('pointerdown', e => { e.preventDefault(); press(k); }); b.addEventListener('click', e => { if (e.detail === 0) press(k); }); }
-  const s = document.getElementById('sound'); s.addEventListener('click', () => { Snd.unlock(); Snd.on = !Snd.on; s.textContent = Snd.on ? '音樂：開' : '音樂：關'; s.setAttribute('aria-pressed', Snd.on); s.blur(); });
-  document.addEventListener('contextmenu', e => { if (e.target.closest('.device')) e.preventDefault(); });
+  document.addEventListener('contextmenu', e => { if (e.target.closest('main')) e.preventDefault(); });
 }
+// 畫面鋪滿視窗；直向觸控裝置在下方留按鍵空間
+function fit() {
+  const { clientWidth: w, clientHeight: H } = document.documentElement, touch = document.body.classList.contains('touch'), h = H - (touch && w < H ? 190 : 0);
+  FW = Math.max(256, Math.min(448, Math.floor(VH * w / h / 2) * 2)); OX = (FW - 256) / 2; const k = Math.min(w / FW, h / VH);
+  if (cv.width !== FW * S) cv.width = FW * S; cv.style.width = FW * k + 'px'; cv.style.height = VH * k + 'px';
+}
+const useTouch = () => { document.body.classList.add('touch'); fit(); };
+addEventListener('resize', fit); addEventListener('touchstart', useTouch, { once: true, passive: true });
+if (matchMedia('(pointer:coarse)').matches) useTouch(); else fit();
 const boot = async d => {
   requestAnimationFrame(frame); try { await Promise.race([Promise.all([document.fonts.load('12px FusionPixel', '烽燈'), document.fonts.load('12px FusionPixel', 'A1')]), sleep(6000)]); } catch { }
   if (d?.G?.v === 1) { G = d.G; enter(G.map, G.x, G.y); scene = 'field'; busy = false; } else title();
