@@ -21,7 +21,7 @@
   const selUnit = () => sel && sel.kind === 'unit' ? S.units.find(u => u.id === sel.id) : null;
   const selCity = () => sel && sel.kind === 'city' ? S.cities[sel.id] : null;
   function person(o, act, on, disabled, tag) {
-    return `<button class="person${on ? ' on' : ''}${o.done && act !== 'none' ? ' done' : ''}" data-a="${act}" data-v="${o.id}" title="${o.skill}：${D.SKILLS[o.skill]}${o.hurt ? '（負傷 ' + o.hurt + ' 個月，統率與武力八折）' : ''}"${disabled ? ' disabled style="opacity:1"' : ''}>${portrait(o)}${tag ? `<span class="tag">${tag}</span>` : ''}${o.hurt ? '<span class="hurt">負傷</span>' : ''}<div><b>${esc(o.name)}</b>統${o.lead} 武${o.war}<br>智${o.int} 政${o.pol}<br>${o.skill}</div></button>`;
+    return `<button class="person${on ? ' on' : ''}${o.done && act !== 'none' ? ' done' : ''}" data-a="${act}" data-v="${o.id}" title="${o.skill}：${D.SKILLS[o.skill]}${o.hurt ? '（負傷 ' + o.hurt + ' 個月，野戰時統率與武力八折）' : ''}"${disabled ? ' disabled style="opacity:1"' : ''}>${portrait(o)}${tag ? `<span class="tag">${tag}</span>` : ''}${o.hurt ? '<span class="hurt">負傷</span>' : ''}<div><b>${esc(o.name)}</b>統${o.lead} 武${o.war}<br>智${o.int} 政${o.pol}<br>${o.skill}</div></button>`;
   }
   const stat = (k, v, extra, bar) => `<div><small>${k}</small><b>${v}</b> ${extra || ''}${bar !== undefined ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, bar))}%"></i></div>` : ''}</div>`;
   const delta = n => `<span class="${n < 0 ? 'neg' : ''}">${n < 0 ? '' : '+'}${fmt(n)}</span>`;
@@ -204,8 +204,9 @@
   async function playerDuel(u, enemy) {
     busy = true; render2(); render();
     const d = C.duelNew(S, u, enemy);
+    S.duel = [u.id, enemy.id]; save(); // 先記下，避免重新整理逃掉敗績
     await Duel.play(S, d);
-    C.duelEnd(S, d); save(); busy = false; return d;
+    C.duelEnd(S, d); delete S.duel; save(); busy = false; return d;
   }
   async function attackWith(u, q, r, m) {
     const enemy = C.unitAt(S, q, r);
@@ -343,8 +344,10 @@
   }
 
   function start(state) {
-    S = C.upgrade(state); sel = null; home = false; deploying = false; V.clear(); V.season(S.turn % 12); render();
+    S = C.upgrade(state); const left = C.duelAbandon(S); if (left) save();
+    sel = null; home = false; deploying = false; V.clear(); V.season(S.turn % 12); render();
     const c = S.cities.find(x => x.f === S.player) || S.cities[0]; V.jump(c.q, c.r, phone() ? 17 : 19);
+    if (left) toast(left);
     if (S.over) overDialog(); // 在結局畫面關閉網頁後重開
   }
   function boot(data) {

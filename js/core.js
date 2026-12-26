@@ -480,6 +480,13 @@
     emit({ t: 'duel', f: d.a.f, foe: d.b.f, q: ub.q, r: ub.r, a: { o: d.a.o, f: d.a.f }, b: { o: d.b.o, f: d.b.f }, rounds: d.rounds, win: d.win, msg, left: { [ua.id]: ua.troops, [ub.id]: ub.troops } });
     d.msg = msg; return d;
   };
+  // 單挑中途離開（關閉或重載網頁）：重開時視為撤退
+  C.duelAbandon = function (s) {
+    if (!s.duel) return null;
+    const [u, enemy] = s.duel.map(id => s.units.find(x => x.id === id)); delete s.duel;
+    if (!u || !enemy || !C.duelist(s, u) || !C.duelist(s, enemy)) return null;
+    return C.duelEnd(s, C.duelFlee(C.duelNew(s, u, enemy))).msg;
+  };
   C.dareChance = function (s, u, enemy) {
     const a = C.duelist(s, u), b = C.duelist(s, enemy);
     if (!a || !b) return 0;

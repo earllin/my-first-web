@@ -68,6 +68,11 @@ test('撤退損失較小且不負傷', () => {
   const f = field(), d = C.duelFlee(C.duelNew(f.s, f.u, f.e)); C.duelEnd(f.s, d);
   assert.deepEqual([f.u.spirit, f.u.troops, f.e.spirit], [30, 4750, 95]); assert.ok(!f.a.hurt);
 });
+test('單挑中途離開視為撤退，且只結算一次', () => {
+  const f = field(); f.s.duel = [f.u.id, f.e.id]; assert.match(C.duelAbandon(f.s), /撥馬而走/);
+  assert.deepEqual([f.u.spirit, f.u.troops, f.e.spirit, 'duel' in f.s], [30, 4750, 95, false]); assert.equal(C.duelAbandon(f.s), null); assert.equal(f.u.troops, 4750);
+  const g = field(); g.s.duel = [g.u.id, 999]; assert.equal(C.duelAbandon(g.s), null); assert.ok(!('duel' in g.s)); assert.equal(g.u.troops, 5000);
+});
 test('負傷：戰力下降、不能單挑，逐月痊癒', () => {
   const loss = hurt => { const f = field(['典韋'], ['孫權']); f.a.hurt = hurt; fixed(0.5, () => C.attack(f.s, f.u, 6, 10, 'attack', true)); return 5000 - f.e.troops; };
   assert.ok(Math.abs(loss(3) / loss(0) - 0.8) < 0.01);
