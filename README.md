@@ -15,3 +15,7 @@
 | `js/sound.js` | 合成音效 |
 | `js/ui.js` | 面板、指令與回合流程 |
 | `vendor/` | three.js r159（MIT 授權） |
+
+## 作品集網站
+
+`portfolio/index.html` 是介紹五款遊戲作品的個人網站，直接用瀏覽器開啟即可。
