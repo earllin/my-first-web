@@ -66,6 +66,24 @@ def twse_reply(db, day):
          "data": [[c, n, f"{v:,.0f}", f"{p:,.2f}"] for c, n, p, v in rows if int(c) % 4]}]}
 
 
+def csv_files(db, day, out):
+    """仿證交所與櫃買中心的 Big5 下載檔。"""
+    y, m, d = day.split("-")
+    q = lambda row: ",".join(f'"{x}"' for x in row) + ","
+    rows = db.execute("select code, name, close, value from quotes where day=?", (day,)).fetchall()
+    index = db.execute("select idx from days where day=?", (day,)).fetchone()[0]
+    tw = [f'"{int(y) - 1911}年{m}月{d}日 價格指數(臺灣證券交易所)"', q(["指數", "收盤指數"]),
+          q(["發行量加權股價指數", f"{index:,.2f}"]), "", q(["證券代號", "證券名稱", "成交金額", "收盤價"]), '="0050","元大台灣50","1","1",']
+    tw += [q([c, n, f"{v:,.0f}", f"{p:,.2f}"]) for c, n, p, v in rows if int(c) % 4]
+    otc = ["上櫃股票行情(含等價、零股、盤後、鉅額交易)", f"資料日期:{int(y) - 1911}/{m}/{d}", q(["代號", "名稱", "收盤", "成交金額(元)"])]
+    otc += [q([c, n, f"{p:,.2f}", f"{v:,.0f}"]) for c, n, p, v in rows if not int(c) % 4]
+    otc += ["", "管理股票", q(["代號", "名稱", "收盤", "成交金額(元)"]), q(["1104", "不可採用", "1.00", "1"])]
+    # 上櫃檔案的筆數要像真的一樣多,補上流動性不足的股票
+    otc[3:3] = [q([str(5000 + i), "冷門", "10.00", "1"]) for i in range(300)]
+    for name, lines in (("a-otc", otc), ("b-twse", tw)):      # 上櫃排在前面,測試是否自動調整順序
+        (out / f"{name}-{day}.csv").write_bytes("\r\n".join(lines).encode("big5"))
+
+
 def main(out):
     codes = {str(1101 + k) for k in range(COUNT)}
     twse = {c for c in codes if int(c) % 4}
@@ -77,6 +95,9 @@ def main(out):
     # 更新測試:少最後兩天股價與最後一週籌碼,由網頁自己補上
     db = make_db(INDEX["attack"])
     days = weekdays(2)
+    for d in days:
+        csv_files(db, d, out)
+    (out / "empty.csv").write_text("\r\n")
     replies = {d.replace("-", ""): twse_reply(db, d) for d in days}
     lines = ["資料日期,證券代號,持股分級,人數,股數,占集保庫存數比例%"]
     for code, retail, big in db.execute("select code, retail, big from chips where day=?", (WEEKS[-1],)):

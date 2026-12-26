@@ -89,6 +89,50 @@ async function offline(browser, tmp, errors) {
   console.log("通過 斷線與資金調整");
 }
 
+async function files(browser, tmp, errors) {
+  const E = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8")), e = E.states.attack, [d1, d2] = E.days;
+  const f = n => path.join(tmp, n), page = await open(browser, f("cut.html"), errors);
+  await page.clock.setFixedTime(new Date(E.today + "T12:00:00+08:00"));
+  await page.evaluate(() => render());
+  const load = async (...names) => {
+    await page.evaluate(() => { document.getElementById("msg").textContent = ""; });
+    await page.setInputFiles("#file", names.map(f));
+    await page.waitForFunction(() => document.getElementById("msg").textContent);
+    return page.textContent("#msg");
+  };
+  assert.strictEqual(await page.locator("#links a").count(), 7, "3 個平日乘 2 個市場,加集保");
+  assert.match(await load("empty.csv"), /檔案是空的/);
+  fs.writeFileSync(f("blocked.csv"), "<html><body>FOR SECURITY REASONS</body></html>");
+  assert.match(await load("blocked.csv"), /阻擋頁面/);
+  assert.match(await load(`a-otc-${d2}.csv`), /請先更新或匯入/);
+  // 先匯入較新的一天:要提醒中間缺一天,補上後結果要正確
+  await load(`a-otc-${d2}.csv`, `b-twse-${d2}.csv`, "tdcc.csv");
+  assert.match(await page.textContent("#out"), new RegExp(`中間缺 ${d1}`));
+  assert.match(await load(`a-otc-${d1}.csv`, `b-twse-${d1}.csv`), /^已匯入 .*上市股價、.*上櫃股價$/);
+  assert.doesNotMatch(await page.textContent("#out"), /中間缺|上櫃候選/);
+  await load(`b-twse-${d1}.csv`);      // 重複匯入不可多出一天
+  await page.reload();
+  assert.deepStrictEqual(await read(page), e, "匯入上市與上櫃檔後應與 Python 完全相同");
+  await page.context().close();
+
+  // 預覽視窗禁止連網:要說出真正原因,而且匯入仍可用
+  const p = await browser.newPage();
+  const html = fs.readFileSync(f("cut.html"));
+  await p.route("http://preview.test/**", r => r.request().url().endsWith("/f")
+    ? r.fulfill({contentType: "text/html", headers: {"content-security-policy": "default-src 'unsafe-inline'"}, body: html})
+    : r.fulfill({contentType: "text/html", body: '<iframe sandbox="allow-scripts" src="/f" style="width:1200px;height:800px"></iframe>'}));
+  await p.goto("http://preview.test/");
+  const inner = p.frames()[1];
+  await inner.click("#go");
+  await inner.waitForFunction(DONE);
+  assert.match(await inner.textContent("#msg"), /^更新失敗:這個預覽視窗禁止網頁連網/);
+  assert.match(await inner.textContent("#out"), /網頁開在預覽視窗裡/);
+  await inner.setInputFiles("#file", f("tdcc.csv"));
+  await inner.waitForFunction(() => /^已匯入/.test(document.getElementById("msg").textContent));
+  await p.close();
+  console.log("通過 匯入股價檔與預覽視窗");
+}
+
 async function holdings(browser, tmp, errors) {
   const page = await open(browser, path.join(tmp, "attack.html"), errors);
   const today = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8")).today;
@@ -223,7 +267,7 @@ async function live(browser, tmp, errors) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "screener-")), errors = [];
   const browser = await chromium.launch();
   try {
-    for (const step of process.argv.includes("--live") ? [live] : [offline, holdings, local]) await step(browser, tmp, errors);
+    for (const step of process.argv.includes("--live") ? [live] : [offline, files, holdings, local]) await step(browser, tmp, errors);
     assert.deepStrictEqual(errors, [], "網頁有 JavaScript 錯誤");
     console.log("全部通過");
   } finally {

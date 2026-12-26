@@ -29,11 +29,11 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 <h1>台股挑股</h1>
 <div id="bar">
 <button id="go">更新股價</button>
-<label class="file">匯入集保籌碼檔<input type="file" id="file" accept=".csv,.txt,text/csv"></label>
-<a href="https://opendata.tdcc.com.tw/getOD.ashx?id=1-5">下載集保籌碼檔</a>
+<label class="file">匯入檔案<input type="file" id="file" accept=".csv,.txt,text/csv" multiple></label>
 <label>總資金 <input id="cap" type="number" min="0" step="10000"></label>
 <span id="msg" role="status"></span>
 </div>
+<div id="links"></div>
 <section id="hold">
 <h2>我的持股</h2>
 <div id="hsum"></div>
@@ -61,8 +61,9 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 <h2>怎麼用</h2>
 <ul>
 <li>更新股價:抓證交所的上市收盤價與大盤。這是收盤資料,不是盤中報價。</li>
-<li>籌碼每週更新一次:按「下載集保籌碼檔」,再用「匯入集保籌碼檔」選剛下載的檔案。漏掉一週,連 3 週的判斷就不準。</li>
-<li>上櫃股票:櫃買中心不允許網頁直接讀取,所以停在內建資料的日期。</li>
+<li>按鈕失敗時:點上方的日期下載股價檔,再按「匯入檔案」選它。可一次選多個,程式會自己分辨。</li>
+<li>上櫃股票:櫃買中心不允許網頁直接讀取,只能用下載再匯入的方式更新。同一天要先有上市資料。</li>
+<li>籌碼每週更新一次:下載集保籌碼檔再匯入。漏掉一週,連 3 週的判斷就不準。</li>
 <li>大盤開關:加權指數在季線(60 日均線)下只觀察,不給買進股數;在季線上、月線下則股數減半。</li>
 <li>上車:股價在區間內才買,超過上限不追。獲利後收盤跌破 5 日線先減碼,跌破月線全部下車。</li>
 <li>我的持股:同一檔分批買就分筆加入。狀態用最近一次收盤判斷,隔天開盤才執行。持股多於一種狀況時,先看「全部下車」。</li>
@@ -100,16 +101,28 @@ function save() {
 }
 
 // ---------- 更新股價 ----------
+const DAY = 864e5, today8 = () => new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);
+let blocked = false;
+document.addEventListener("securitypolicyviolation", e => { if (/connect|default/.test(e.effectiveDirective)) blocked = true; });
+const framed = window.top !== window;
+function whyFailed(e) {
+  if (blocked) return "這個預覽視窗禁止網頁連網,不是證交所的問題。請下載這個檔案,再用 Chrome 或 Edge 開啟";
+  if (!navigator.onLine) return "目前沒有網路";
+  if (framed) return "網頁開在預覽視窗裡,連線可能被擋。請下載這個檔案,再用 Chrome 或 Edge 開啟";
+  const why = e.name === "TimeoutError" ? "證交所沒有回應" : e.status ? `證交所回應錯誤 ${e.status}` : "連不到證交所";
+  return why + "。可能是暫時限流,或被公司網路、擴充功能擋住。請幾分鐘後再試,或改用下載再匯入";
+}
 async function fetchDay(day) {
   const url = "https://www.twse.com.tw/exchangeReport/MI_INDEX?response=json&type=ALLBUT0999&date=" + day.replaceAll("-", "");
   let d;
   for (let i = 1; !d; i++) {
     try {
-      const r = await fetch(url);
-      if (!r.ok) throw 0;
+      const r = await fetch(url, {signal: AbortSignal.timeout(30000)});
+      if (!r.ok) throw Object.assign(Error(), {status: r.status});
       d = await r.json();
-    } catch {
-      if (i === 3) throw Error("連不到證交所,或被暫時限流,請幾分鐘後再試");
+    } catch (e) {
+      await sleep(50);    // 等瀏覽器回報是否為預覽視窗擋下
+      if (i === 3 || blocked) throw Error(whyFailed(e));
       await sleep(3000 * i);
     }
   }
@@ -131,26 +144,36 @@ async function fetchDay(day) {
   if (!Object.keys(quotes).length) throw Error("證交所沒有回傳個股資料");
   return {index, quotes};
 }
-function addDay(day, {index, quotes}) {
-  const n = S.days.length;
-  S.days.push(day); S.idx.push(index);
-  S.hist.push([day, index]); S.hist = S.hist.slice(-70);
+// 依日期插入或覆寫一天。mkt 為 "T" 上市或 "O" 上櫃
+function putDay(day, mkt, quotes, index) {
+  let i = S.days.indexOf(day);
+  if (i < 0) {
+    i = S.days.filter(d => d < day).length;
+    S.days.splice(i, 0, day); S.idx.splice(i, 0, index);
+    for (const q of Object.values(S.q)) { q[2].splice(i, 0, null); q[3].splice(i, 0, null); }
+  }
+  if (index) {
+    S.idx[i] = index;
+    S.hist = [...S.hist.filter(x => x[0] !== day), [day, index]].sort((a, b) => a[0] < b[0] ? -1 : 1).slice(-70);
+  }
   for (const code in quotes) {
     const [name, close, value] = quotes[code];
-    const q = S.q[code] ||= [name, "T", Array(n).fill(null), Array(n).fill(null)];
-    q[0] = name; q[1] = "T"; q[2][n] = close; q[3][n] = value;
+    const q = S.q[code] ||= [name, mkt, Array(S.days.length).fill(null), Array(S.days.length).fill(null)];
+    q[0] = name; q[1] = mkt; q[2][i] = close; q[3][i] = value;
   }
-  for (const q of Object.values(S.q)) for (const a of [q[2], q[3]]) {
-    if (a.length <= n) a.push(null);
-    if (a.length > KEEP) a.splice(0, a.length - KEEP);
-  }
-  for (const a of [S.days, S.idx]) if (a.length > KEEP) a.splice(0, a.length - KEEP);
+  const over = S.days.length - KEEP;
+  if (over > 0) for (const a of [S.days, S.idx, ...Object.values(S.q).flatMap(q => [q[2], q[3]])]) a.splice(0, over);
+  // 上櫃只算到第一個缺資料的日子之前
+  const otc = Object.values(S.q).filter(q => q[1] === "O");
+  const gap = S.days.findIndex((d, k) => !otc.some(q => q[2][k] != null));
+  S.otcDay = S.days.at(gap < 0 ? -1 : Math.max(gap - 1, 0));
 }
+const addDay = (day, {index, quotes}) => putDay(day, "T", quotes, index);
 async function update() {
   $("go").disabled = true;
   let added = 0;
   try {
-    const DAY = 864e5, today = Date.parse(new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10));
+    const today = Date.parse(today8());
     const start = Math.max(Date.parse(S.days.at(-1)) + DAY, today - 60 * DAY);
     let first = true;
     for (let t = start; t <= today; t += DAY) {
@@ -161,6 +184,7 @@ async function update() {
       first = false;
       const res = await fetchDay(day);
       if (res) { addDay(day, res); added++; save(); }
+      else if (day < today8()) { S.off = [...(S.off || []), day].slice(-60); save(); }
     }
     $("msg").textContent = added ? `完成:新增 ${added} 個交易日,最新 ${S.days.at(-1)}`
                                  : `已是最新,最近一個有收盤資料的交易日是 ${S.days.at(-1)}`;
@@ -169,7 +193,58 @@ async function update() {
   $("go").disabled = false;
 }
 
-// ---------- 匯入集保 ----------
+// ---------- 匯入檔案 ----------
+const csvRow = line => [...line.matchAll(/(?:^|,)=?(?:"((?:[^"]|"")*)"|([^,]*))/g)].map(m => (m[1] ?? m[2]).trim());
+function importPrices(text) {
+  const lines = text.split(/\r?\n/), roc = (y, m, d) => `${+y + 1911}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  const otc = /上櫃股票行情/.test(lines[0]);
+  const m = otc ? lines.slice(0, 5).join(" ").match(/(\d{3})\/(\d{1,2})\/(\d{1,2})/) : lines[0].match(/(\d{3})年(\d{1,2})月(\d{1,2})日/);
+  if (!m) throw Error("找不到檔案日期");
+  const day = roc(m[1], m[2], m[3]);
+  const need = otc ? ["代號", "名稱", "收盤", "成交金額(元)"] : ["證券代號", "證券名稱", "收盤價", "成交金額"];
+  let col = null, index = null; const quotes = {};
+  for (const line of lines) {
+    const row = csvRow(line);
+    if (need.every(n => row.includes(n))) { if (col) break; col = need.map(n => row.indexOf(n)); continue; }
+    if (!otc && !index && row[0] === "發行量加權股價指數") index = num(row[1]);
+    if (!col || !isStock(row[col[0]] || "") || !num(row[col[2]])) continue;
+    quotes[row[col[0]]] = [row[col[1]], num(row[col[2]]), Math.round((num(row[col[3]]) || 0) / 1e4)];
+  }
+  if (Object.keys(quotes).length < 300 || (!otc && !index)) throw Error(`${day} 的檔案不完整`);
+  if (day < S.days[0]) throw Error(`${day} 太舊,不需要`);
+  if (otc && !S.days.includes(day)) throw Error(`請先更新或匯入 ${day} 的上市股價`);
+  putDay(day, otc ? "O" : "T", quotes, index);
+  return `${day} ${otc ? "上櫃" : "上市"}股價`;
+}
+async function readFile(file) {
+  const bytes = await file.arrayBuffer();
+  try { return new TextDecoder("utf-8", {fatal: true}).decode(bytes); }
+  catch { return new TextDecoder("big5").decode(bytes); }     // 交易所的檔案是 Big5
+}
+const isPrice = text => /年\d+月\d+日 *價格指數|上櫃股票行情/.test(text.slice(0, 200));
+function importText(text) {
+  if (!text.trim()) throw Error("檔案是空的,那天可能休市或尚未收盤");
+  if (/^\s*<(!doctype|html)/i.test(text)) throw Error("這是交易所的阻擋頁面,不是股價檔。連線太頻繁會被暫時擋下,請過一段時間再下載");
+  return isPrice(text) ? importPrices(text) : `${importChips(text)} 的籌碼`;
+}
+// 內建資料之後、還沒有股價的平日。S.off 是證交所回覆過的休市日
+function missingDays() {
+  const out = [];
+  for (let t = Math.max(Date.parse(BASE.days.at(-1)) + DAY, Date.parse(today8()) - 40 * DAY); t <= Date.parse(today8()); t += DAY) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    if (![0, 6].includes(new Date(t).getUTCDay()) && !S.days.includes(d) && !(S.off || []).includes(d)) out.push(d);
+  }
+  return out;
+}
+function renderLinks() {
+  const missing = missingDays();
+  const a = (url, text) => `<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
+  const tw = missing.map(d => a("https://www.twse.com.tw/exchangeReport/MI_INDEX?response=csv&type=ALLBUT0999&date=" + d.replaceAll("-", ""), d.slice(5)));
+  const known = S.days.filter(d => d > S.otcDay);
+  const otc = [...new Set([...known, ...missing])].sort().map(d => a("https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?type=EW&response=csv&date=" + encodeURIComponent(d.replaceAll("-", "/")), d.slice(5)));
+  $("links").innerHTML = `<p>手動更新:下載後按「匯入檔案」。上市 ${tw.join("、") || "已是最新"};上櫃 ${otc.join("、") || "已是最新"};` +
+    `${a("https://opendata.tdcc.com.tw/getOD.ashx?id=1-5", "本週集保籌碼")}。休市日沒有資料,略過即可。</p>`;
+}
 function importChips(text) {
   const acc = {}; let day = null;
   for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/).slice(1)) {
@@ -181,7 +256,7 @@ function importChips(text) {
     const a = acc[code] ||= [0, 0];
     if (level >= 1 && level <= 8) a[0] += pct; else if (level >= 12 && level <= 15) a[1] += pct;
   }
-  if (!day || Object.keys(acc).length < 500) throw Error("這不是集保股權分散表的檔案");
+  if (!day || Object.keys(acc).length < 500) throw Error("認不得這個檔案,只接受上市、上櫃股價檔與集保股權分散表");
   for (const c in acc) acc[c] = acc[c].map(x => +x.toFixed(2));
   S.chips[day] = {...S.chips[day], ...acc};
   return day;
@@ -271,7 +346,6 @@ function track(h) {
 }
 const say = text => { $("hmsg").textContent = text; };
 const money = x => (x > 0 ? "+" : "") + Math.round(x).toLocaleString("en-US");
-const today8 = () => new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);
 function renderHold() {
   const rows = window.holdings = H.map(track), open = rows.filter(r => r.n), closed = rows.filter(r => !r.n);
   open.sort((a, b) => b.act - a.act);
@@ -370,28 +444,34 @@ function render() {
   const now = rows => stale ? rows.filter(x => !x.otc) : rows;
   if (r.weeks.length < 4) warn.push("集保資料不足 4 週,無法判斷籌碼。");
   else {
-    if (Date.parse(r.day) - ymd(r.weeks[3]) > 8 * 864e5) warn.push(`籌碼停在 ${r.weeks[3]},已超過一週,請下載並匯入新的集保檔。`);
+    if (Date.parse(r.day) - ymd(r.weeks[3]) > 8 * 864e5) warn.push(`籌碼停在 ${r.weeks[3]},已超過一週,請下載並匯入本週集保籌碼。`);
     if (r.weeks.some((w, i) => i && ymd(w) - ymd(r.weeks[i - 1]) > 10 * 864e5)) warn.push("集保資料中間有缺週,連 3 週的判斷不準。");
   }
+  const holes = missingDays().filter(d => d < r.day);
+  if (holes.length) warn.push(`中間缺 ${holes.join("、")} 的股價。若那天是交易日請補匯入,否則均線會算錯;若是休市可忽略。`);
+  if (framed) warn.push("網頁開在預覽視窗裡,更新與儲存可能被擋。請下載檔案,用 Chrome 或 Edge 開啟。");
   if (!canSave) warn.push("這個瀏覽器不允許儲存,關閉網頁後更新過的資料會消失。");
   let h = warn.map(w => `<p class="warn">${esc(w)}</p>`).join("");
   h += `<p>股價日期 <b>${r.day}</b>。加權指數 ${f2(r.index)},月線 ${f2(r.ma)},季線 ${r.season ? f2(r.season) : "資料不足"}:<b>${!r.attack ? "防守(大盤在季線下,空手等,不給買進股數)" : r.bull ? "進攻(大盤在季線與月線上)" : "進攻但減半(大盤在季線上、月線下)"}</b>。
     籌碼期間 ${r.weeks[0] || "無"} 至 ${r.weeks.at(-1) || "無"}。流動性達標 ${r.liquid} 檔。</p>`;
   h += `<h2>${r.attack ? "候選" : "防守中,只觀察不買"}:籌碼與突破都符合(${now(r.picks).length})</h2>` + table(now(r.picks));
   if (r.unknown.length) h += `<p>已突破但籌碼資料不全,未判斷:${esc(r.unknown.join("、"))}</p>`;
-  if (stale) h += `<h2>上櫃候選:股價停在 ${S.otcDay},請自行查最新價</h2>` + table(r.picks.filter(x => x.otc));
+  if (stale) h += `<h2>上櫃候選:股價停在 ${S.otcDay},請下載並匯入上櫃股價檔</h2>` + table(r.picks.filter(x => x.otc));
   h += `<h2>觀察:籌碼符合、尚未突破(${now(r.watch).length})</h2><p>只涵蓋已有 4 週籌碼資料的股票;每週匯入,4 週後涵蓋全市場。</p>` + table(now(r.watch));
   $("out").innerHTML = h;
-  renderHold();
+  renderHold(); renderLinks();
 }
 $("cap").value = S.capital ?? 1e6;
 $("cap").oninput = e => { const v = +e.target.value; if (v > 0) { S.capital = v; save(); render(); } };
 $("go").onclick = update;
 $("file").onchange = async e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  try { const d = importChips(await file.text()); save(); $("msg").textContent = `已匯入 ${d} 的籌碼`; }
-  catch (err) { $("msg").textContent = "匯入失敗:" + err.message; }
+  const files = [...e.target.files], ok = [], bad = [];
+  if (!files.length) return;
+  const texts = await Promise.all(files.map(async f => [f.name, await readFile(f)]));
+  texts.sort((a, b) => /上櫃股票行情/.test(a[1].slice(0, 200)) - /上櫃股票行情/.test(b[1].slice(0, 200)));    // 上市要先匯入
+  for (const [name, text] of texts) try { ok.push(importText(text)); } catch (err) { bad.push(`${name}(${err.message})`); }
+  if (ok.length) save();
+  $("msg").textContent = [ok.length && "已匯入 " + ok.join("、"), bad.length && "匯入失敗:" + bad.join("、")].filter(Boolean).join("。");
   e.target.value = "";
   render();
 };
