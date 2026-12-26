@@ -86,7 +86,7 @@ async function duelFight(u, t) {
 async function banner(m, c) { const w = open(() => { rect(-OX, 74, FW, 30, INK); rect(-OX, 76, FW, 26, c); text(m, 128, 83, '#fff', 'center'); }); await sleep(750); close(w); }
 async function tacEvents() { // 地點與回合觸發的劇情
   const b = TB, t = b.t;
-  if (t.find && !b.found) { const u = TK.side(b, 0).find(u => u.x === t.find[0] && u.y === t.find[1]); if (u) { b.found = 1; Snd.fx('chest'); await say(u.n, '枯井旁有孩子的哭聲……找到了，是阿斗！'); await say('', '救出阿斗！讓阮青禾抵達最右端的旗幟處，即可獲勝。'); } }
+  if (t.find && !b.found) { const u = TK.side(b, 0).find(u => u.x === t.find[0] && u.y === t.find[1]); if (u) { b.found = 1; Snd.fx('chest'); await say(u.n, '枯井旁有孩子的哭聲……找到了，是阿斗！'); await say('', '救出阿斗！讓小蝦皮抵達最右端的旗幟處，即可獲勝。'); } }
   if (t.ally && b.turn >= t.ally[0] && !b.came) { b.came = 1; const [, id, x, y] = t.ally, lv = G.lv, g = Math.min(4, TOWNS[G.last].tier), h = R.hero({ id, tp: R.maxTp(id, lv), w: g, a: g }, lv); let q = [x, y]; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1], [0, -1], [1, -1]]) if (!TK.at(b, x + i, y + j)) { q = [x + i, y + j]; break; } b.u.push(TK.outfit(h, ...q)); TU.cur = q; Snd.fx('level'); await say('關羽', '關雲長在此！江上的船隊已到，諸位隨我奪下渡口！'); }
   if (t.wind && b.turn === t.wind && !b.blew) { b.blew = 1; Snd.fx('water'); shake = 8; await say('', '東南風起！火勢將朝左上方猛烈延燒。'); }
 }
@@ -99,7 +99,7 @@ async function tacRound() {
     const u = TK.at(b, ...c);
     if (u && !u.side && !u.done) { await unitTurn(u); await tacEvents(); }
     else if (u && u.side) { const o = TK.reach(b, u); TU.hi = Object.values(o).map(c => [TK.key(c.x, c.y), 'atk']); TU.msg = u.n + '的行動範圍'; await waitKey(); TU.hi = []; TU.msg = ''; }
-    else { const i = await choose([{ t: '結束回合' }, { t: '全軍委任' }, { t: '軍令' }, { t: '兵種相剋' }], { x: 74, y: 50, w: 108, title: '軍令選單' }); if (i === 0) break; if (i === 1) { for (const u of rest_) { if (TK.result(b)) break; if (u.tp > 0 && u.id !== 'qinghe') await aiTurn(u); await tacEvents(); } break; } if (i === 2) await notice('勝：' + b.t.goal + `\n敗：阮青禾潰散，或超過 ${b.t.turns} 回合\n` + b.t.tip); if (i === 3) await notice('步兵、水軍剋騎兵\n騎兵剋弓兵\n弓兵剋步兵，射程兩格\n策士攻擊弱，計策強\n騎兵難入樹林，不能上山'); }
+    else { const i = await choose([{ t: '結束回合' }, { t: '全軍委任' }, { t: '軍令' }, { t: '兵種相剋' }], { x: 74, y: 50, w: 108, title: '軍令選單' }); if (i === 0) break; if (i === 1) { for (const u of rest_) { if (TK.result(b)) break; if (u.tp > 0 && u.id !== 'qinghe') await aiTurn(u); await tacEvents(); } break; } if (i === 2) await notice('勝：' + b.t.goal + `\n敗：小蝦皮潰散，或超過 ${b.t.turns} 回合\n` + b.t.tip); if (i === 3) await notice('步兵、水軍剋騎兵\n騎兵剋弓兵\n弓兵剋步兵，射程兩格\n策士攻擊弱，計策強\n騎兵難入樹林，不能上山'); }
   }
   TK.tickSide(b, 0); if (TK.result(b)) return;
   TU.phase = 1; await banner('敵軍行動', '#8c2f34'); for (const u of TK.side(b, 1)) { if (TK.result(b)) return; if (u.tp <= 0) continue; if (u.st.daze) { TU.cur = [u.x, u.y]; await tacMsg(u.n + '陷入混亂', 380); continue; } await aiTurn(u); }
@@ -111,11 +111,11 @@ async function tacBattle(id) {
   const t = TAC[id], L = LAMPS[id], all = [...G.party, ...G.bench].slice(0, t.us.length), keep = JSON.stringify([all.map(p => p.tp), G.items, G.sp]);
   for (;;) {
     Snd.fx('enc'); await fadeTo(1); TB = TK.create(id, all.map(p => R.hero(p, G.lv)), L.lv, G.sp); TU = { cur: [...t.us[0]], hi: [], msg: '', phase: 0 }; bfx = []; held.length = 0; scene = 'tac'; Snd.play('battle'); await fadeTo(0);
-    await banner(L.n + '之戰', '#b5402a'); const face = t.who === '諸葛亮' ? 'zhuge' : t.who === '魯肅' ? 'lusu' : null; await say(t.who, '【軍議】' + t.ask, face); const i = await choose(t.plans.map(p => ({ t: p[0] })), { x: 18, y: 60, w: 220, must: 1, title: '軍議' }); TK.plan(TB, t.plans[i][1]); if (t.plans[i][1] === 'fire') { Snd.fx('fire'); shake = 8; } else Snd.fx('buff'); await say('', t.plans[i][2]); await notice('勝：' + t.goal + `\n敗：阮青禾潰散，或超過 ${t.turns} 回合\n` + t.tip);
+    await banner(L.n + '之戰', '#b5402a'); const face = t.who === '諸葛亮' ? 'zhuge' : t.who === '魯肅' ? 'lusu' : null; await say(t.who, '【軍議】' + t.ask, face); const i = await choose(t.plans.map(p => ({ t: p[0] })), { x: 18, y: 60, w: 220, must: 1, title: '軍議' }); TK.plan(TB, t.plans[i][1]); if (t.plans[i][1] === 'fire') { Snd.fx('fire'); shake = 8; } else Snd.fx('buff'); await say('', t.plans[i][2]); await notice('勝：' + t.goal + `\n敗：小蝦皮潰散，或超過 ${t.turns} 回合\n` + t.tip);
     while (!TK.result(TB)) await tacRound();
     const r = TK.result(TB), win = r === 'win'; await sleep(300);
     if (win) { for (const u of TB.u) if (u.ref && all.includes(u.ref)) u.ref.tp = Math.max(1, u.tp); G.sp = Math.min(R.maxSp(G.lv), TB.sp); Snd.play(null); Snd.fx('win'); const f = TB.u.filter(u => u.side), xp = f.reduce((s, u) => s + u.xp, 0), gold = f.reduce((s, u) => s + u.gold, 0), quick = TB.turn <= t.turns / 2 ? Math.round(gold * .3) : 0; G.xp += xp; G.gold += gold + quick; await banner('大　捷', '#b5402a'); await notice(`經驗 ${xp}　金 ${gold}` + (quick ? `\n速戰速決，加賞 ${quick} 金！` : '')); await levelUp(); }
-    else { Snd.play(null); Snd.fx('down'); await banner(r === 'late' ? '時限已到，錯失戰機' : '阮青禾潰散……', '#4a3a4c'); if (await ask('要重新布陣，再戰一次嗎？', '再戰', '撤退')) { const [tp, it, sp] = JSON.parse(keep); all.forEach((p, k) => { p.tp = tp[k]; }); G.items = it; G.sp = sp; continue; } }
+    else { Snd.play(null); Snd.fx('down'); await banner(r === 'late' ? '時限已到，錯失戰機' : '小蝦皮潰散……', '#4a3a4c'); if (await ask('要重新布陣，再戰一次嗎？', '再戰', '撤退')) { const [tp, it, sp] = JSON.parse(keep); all.forEach((p, k) => { p.tp = tp[k]; }); G.items = it; G.sp = sp; continue; } }
     await fadeTo(1); scene = 'field'; TB = TU = null; bfx = []; if (!win) return defeat(); Snd.play(M.song); await fadeTo(0); return true;
   }
 }

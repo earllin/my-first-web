@@ -127,14 +127,14 @@ async function bossFight(k, foes) { for (const [w, t] of BOSS_TEXT[k].pre) await
 const EV = {
   async zhuge() {
     const f = G.flags, s = m => say('諸葛亮', m, 'zhuge');
-    if (!f.start) { await s(['青禾，來得正好。夏侯惇領大軍直撲新野，前鋒已近博望坡。', '我軍兵少，不可硬拚。博望坡道路狹窄、草木叢生，正好用火。']); await say('阮青禾', '我只是個送信的驛卒，先生要我送什麼？'); await s(['送一道軍令，也送一把火。你熟悉那裡每一條小路，由你領隊誘敵，最合適不過。', '內子月英通曉機關與醫術，讓她與你同行。村裡的廖化也是條好漢，不妨邀他一道。']); await say('阮青禾', '我送信三年，從沒誤過時辰。這道軍令，也一定送到。'); f.start = 1; await join('yueying'); G.gold += 100; give('herb', 2); return notice('獲得 100 金與金創藥兩份！'); }
+    if (!f.start) { await s(['小蝦皮，來得正好。夏侯惇領大軍直撲新野，前鋒已近博望坡。', '我軍兵少，不可硬拚。博望坡道路狹窄、草木叢生，正好用火。']); await say('小蝦皮', '我只是個送信的驛卒，先生要我送什麼？'); await s(['送一道軍令，也送一把火。你熟悉那裡每一條小路，由你領隊誘敵，最合適不過。', '內子月英通曉機關與醫術，讓她與你同行。村裡的廖化也是條好漢，不妨邀他一道。']); await say('小蝦皮', '我送信三年，從沒誤過時辰。這道軍令，也一定送到。'); f.start = 1; await join('yueying'); G.gold += 100; give('herb', 2); return notice('獲得 100 金與金創藥兩份！'); }
     if (!f.l1) return s('博望坡在東北方。先把兵力補滿、備足軍糧，找廖化同行再出發。記住，攻擊的威力取決於剩下多少兵力，而夏侯惇的弱點是火。');
     return s('博望坡這一仗打得漂亮。但曹操的主力已到，新野守不住了。我護送百姓先走，你從南邊的關口趕往當陽，接應斷後的趙雲。');
   },
   async zhuge2() { const f = G.flags; return say('諸葛亮', !f.l4 ? ['你從漢津平安脫身，太好了。我正要過江，去說動孫權。', '曹操降了荊州水軍，由蔡瑁操練。先破三江口的水寨，此戰才有勝算。'] : ['周都督與我各在掌心寫了一個字，攤開一看，都是「火」。', '黃蓋已去詐降，龐統獻了連環計。萬事俱備，只等東南風起。去吧！'], 'zhuge'); },
   async liaohua() { await say('廖化', '我做過山賊，也當過逃兵。這回，我想護著人往前走。'); if (await ask('讓廖化加入隊伍嗎？')) await join('liaohua'); },
   async zhaoyun() { await say('趙雲', ['曹軍追得太快，隊伍在長坂坡被衝散了。小主人阿斗還在亂軍之中。', '我正要殺回去找。你認得路？好，常山趙子龍，與你同去！']); await join('zhaoyun'); },
-  async huangzhong() { await say('黃忠', ['小姑娘，別看我鬍子白了。這張弓，營裡還沒幾個人拉得開。', '老夫守了半輩子城，臨老倒想打一場痛快的仗。']); if (await ask('讓黃忠加入隊伍嗎？')) await join('huangzhong'); },
+  async huangzhong() { await say('黃忠', ['小伙子，別看我鬍子白了。這張弓，營裡還沒幾個人拉得開。', '老夫守了半輩子城，臨老倒想打一場痛快的仗。']); if (await ask('讓黃忠加入隊伍嗎？')) await join('huangzhong'); },
   async weiyan() { await say('魏延', '想搶渡口，缺個先鋒吧？先打贏我再說！我只跟著比我強的人。'); if (!await ask('接受魏延的挑戰嗎？', '應戰', '改天')) return; if (await battle([['b_weiyan', 11]], true)) { await say('魏延', '痛快！說話算話，這條命借你用。'); await join('weiyan'); } },
   async lusu() { const f = G.flags; if (!f.lusu) { await say('魯肅', ['在下魯肅，奉吳侯之命而來。孫劉兩家若能聯手，曹操不足為懼！', '不過，得先拔掉北邊三江口的曹軍水寨。這些軍資請收下，算是江東的一點心意。'], 'lusu'); f.lusu = 1; G.gold += 500; give('banner', 2); give('oil', 2); return notice('獲得 500 金、聚義旗與猛火油各兩份！'); } await say('魯肅', f.l4 ? '周都督已經點齊火船，西邊的橋也搶下來了。赤壁見！' : '三江口在正北方，守將蔡瑁熟知水性，要用火才制得住他。', 'lusu'); },
   async pangtong() { await say('龐統', '我這人懶，只跟聽得懂話的人走。考你一題：北軍不慣風浪，把戰船全用鐵索連起來了。你說，該用什麼破它？'); const i = await choose([{ t: '決水淹船' }, { t: '順風放火' }, { t: '投石碎船' }], { x: 130, y: 90, w: 118, must: 1 }); if (i !== 1) return say('龐統', '嗯……再想想。船連在一起，最怕的是什麼會傳開？'); await say('龐統', '哈哈，正是！那鐵索說不定還是我勸他們連的呢。走吧。'); await join('pangtong'); },
@@ -314,12 +314,12 @@ async function title(at0 = 0) {
   if (k === 0) { G = s; await fadeTo(1); enter(G.map, G.x, G.y); scene = 'field'; await fadeTo(0); busy = false; return; }
   if (s && !await ask('開始新旅程，下次存檔會蓋過舊進度。', '開始', '返回')) return title();
   await fadeTo(1); fresh(); scene = 'intro'; Snd.play('tower'); await fadeTo(0);
-  for (const t of ['漢末，天下大亂。曹操平定北方，揮軍南指。', '劉備寄居荊州小城新野，三顧茅廬，請得諸葛亮出山。', '軍師的第一道軍令，要送往城東北的博望坡。\n接下這道軍令的，是荊州最年輕的驛卒，阮青禾。']) await say('', t);
+  for (const t of ['漢末，天下大亂。曹操平定北方，揮軍南指。', '劉備寄居荊州小城新野，三顧茅廬，請得諸葛亮出山。', '軍師的第一道軍令，要送往城東北的博望坡。\n接下這道軍令的，是荊州最年輕的驛卒，小蝦皮。']) await say('', t);
   await fadeTo(1); enter('xinye', 11, 8, 'up'); scene = 'field'; await fadeTo(0); await sleep(500); await EV.zhuge(); save(); busy = false; toast('先找廖化，備妥軍糧再出城');
 }
 async function ending() {
   Snd.fx('fire'); shake = 10; await say('', '東南風大作。黃蓋的火船撞進水寨，連環船首尾相接，火舌一艘接一艘地燃了開去。'); await fadeTo(1); scene = 'end'; Snd.play('end'); await fadeTo(0);
-  for (const t of ['那一夜，赤壁的火映紅了整條大江。', '曹操敗走華容道，率殘部北還。\n孫、劉聯軍以少勝多，天下三分之勢，由此而始。', '從博望坡到赤壁，史書記下了許多將軍的名字。', '卻沒有寫到，每一道軍令、每一場火之前，\n都有一個圍著紅頭巾的驛卒，先跑過了那條路。']) await say('', t);
+  for (const t of ['那一夜，赤壁的火映紅了整條大江。', '曹操敗走華容道，率殘部北還。\n孫、劉聯軍以少勝多，天下三分之勢，由此而始。', '從博望坡到赤壁，史書記下了許多將軍的名字。', '卻沒有寫到，每一道軍令、每一場火之前，\n都有一個繫著紅頭帶的驛卒，先跑過了那條路。']) await say('', t);
   await notice(`《赤壁行》　全劇終\n\n最終等級 ${G.lv}　行軍 ${G.steps} 步\n同行武將 ${G.party.length + G.bench.length} 名\n\n感謝遊玩！`); G.flags.done = 1; await fadeTo(1); rest(); enter('xiakou', null, null, 'up'); save(); await title();
 }
 const boat = (x, y, i) => { cx.fillStyle = INK; for (let k = 0; k < 7; k++) cx.fillRect(x + k, y + k, 44 - k * 2, 1); cx.fillRect(x + 8, y - 8, 26, 8); cx.fillRect(x + 20, y - 30, 2, 24); cx.fillStyle = '#7a2a2c'; cx.fillRect(x + 11, y - 28, 20, 14); for (let k = 0; k < 4; k++) cx.drawImage(Art.flame((tick >> 3) + k + i), x + k * 10, y - 18 - (k % 2) * 9, 14, 18); };

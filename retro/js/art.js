@@ -33,6 +33,7 @@ const Art = (() => {
   function hatSmall(q, L, dir) {
     const { p } = q, H = L.hatC, D = dk(H), back = dir === 'up';
     switch (L.hat) {
+      case 'hero': p(4, 1, L.hair, 8, 3); p(5, 0, L.hair, 5, 1); p(3, 2, L.hair, 1, 4); p(12, 2, L.hair, 1, 4); p(4, 4, H, 8, 1); if (back) { p(6, 4, L.hair, 4, 6); p(5, 5, H, 1, 4); p(10, 5, H, 1, 4); } else if (dir === 'left' || dir === 'right') { const m = dir === 'left'; p(m ? 12 : 2, 3, L.hair, 2, 6); p(m ? 13 : 0, 4, H, 3, 1); p(m ? 14 : 0, 5, H, 1, 3); p(m ? 5 : 9, 5, L.hair, 1, 1); } else { p(6, 5, L.hair, 1, 1); p(9, 5, L.hair); p(13, 4, H, 2, 1); p(14, 5, H, 1, 3); } p(6, 1, lt(L.hair, .25), 3, 1); break;
       case 'scarf': p(4, 2, H, 8, 3); p(3, 4, D, 10, 1); if (dir === 'left') p(12, 4, H, 2, 3); else if (dir === 'right') p(2, 4, H, 2, 3); else p(12, 4, H, 2, 2); break;
       case 'band': p(4, 2, L.hair, 8, 3); p(3, 4, H, 10, 1); break;
       case 'bun': p(4, 2, L.hair, 8, 3); p(6, 0, L.hair, 4, 2); p(6, 2, H, 4, 1); break;
@@ -85,6 +86,7 @@ const Art = (() => {
     if (L.beard) { const n = { thin: 3, short: 3, full: 5, long: 10 }[L.beard]; if (L.beard === 'full') p(18, 11 + hy, L.hair, 8, 5); else p(22, 12 + hy, L.hair, 3, n); p(22, 11 + hy, L.hair, 4, 1); }
     const h = L.hatC, hd = dk(h), hl = lt(h);
     switch (L.hat) {
+      case 'hero': poly([[14, 7 + hy], [14, 3 + hy], [17, 1 + hy], [23, 0 + hy], [27, 3 + hy], [27, 7 + hy], [24, 5 + hy], [18, 5 + hy]], L.hair); poly([[14, 3 + hy], [9 - pose, 4 + hy], [6 - pose, 14 + hy], [10, 17 + hy], [13, 10 + hy], [16, 6 + hy]], L.hair); p(18, 2 + hy, lt(L.hair, .25), 5, 1); p(14, 5 + hy, h, 13, 2); line(13, 6 + hy, 4 - pose, 4 + hy, h, 2); line(13, 7 + hy, 3 - pose, 10 + hy, h, 2); p(25, 7 + hy, L.hair, 1, 2); break;
       case 'scarf': poly([[14, 6 + hy], [16, 2 + hy], [24, 2 + hy], [27, 6 + hy]], h); p(14, 6 + hy, hd, 13, 1); poly([[14, 5 + hy], [6 - pose, 6 + hy], [4 - pose, 10 + hy], [9, 9 + hy], [14, 8 + hy]], h); p(17, 3 + hy, hl, 4, 1); break;
       case 'band': p(15, 2 + hy, L.hair, 11, 4); p(14, 5 + hy, h, 13, 2); p(10, 6 + hy, h, 4, 2); break;
       case 'bun': p(15, 2 + hy, L.hair, 11, 4); oval(19, 0 + hy + 1, 3, 1, L.hair); p(17, 3 + hy, h, 6, 1); p(12, 2 + hy, tr, 5, 1); break;
@@ -114,24 +116,26 @@ const Art = (() => {
   // ---------- 肖像 48x48 ----------
   const portrait = L => memo('p' + (L.id ??= Math.random()), () => make(48, 48, q => {
     const { p, poly, line, oval } = q, s = L.skin, sd = dk(s, .2), sl = lt(s, .35), h = L.hair, hl = lt(h, .22), B = L.body, H = L.hatC, HD = dk(H), HL = lt(H), tr = L.trim, armor = /helm|plume|horn/.test(L.hat);
-    const bg = L.fem ? '#c9803c' : armor ? '#56665f' : '#8c7a4c'; p(0, 0, bg, 48, 48); for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) if ((x + y) % 2 === 0 && y > 14 + Math.sin(x / 7) * 6) p(x, y, dk(bg, .22)); for (let y = 34; y < 48; y++) for (let x = 0; x < 48; x++) if ((x + y) % 2) p(x, y, dk(bg, .22));
+    const bg = L.hero ? '#d9a04c' : L.fem ? '#c9803c' : armor ? '#56665f' : '#8c7a4c'; p(0, 0, bg, 48, 48); for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) if ((x + y) % 2 === 0 && y > 14 + Math.sin(x / 7) * 6) p(x, y, dk(bg, .22)); for (let y = 34; y < 48; y++) for (let x = 0; x < 48; x++) if ((x + y) % 2) p(x, y, dk(bg, .22));
     if (L.fem) { poly([[12, 14], [36, 14], [39, 42], [9, 42]], h); line(12, 22, 11, 40, hl); }
+    if (L.hero) { poly([[30, 6], [40, 8], [44, 20], [42, 36], [37, 44], [36, 28], [32, 14]], h); line(39, 12, 41, 32, hl); }
     if (L.cape) poly([[2, 48], [6, 36], [16, 33], [32, 33], [42, 36], [46, 48]], L.cape);
     // 肩、胸
     poly([[5, 48], [9, 38], [19, 34], [29, 34], [39, 38], [43, 48]], B); poly([[5, 48], [9, 38], [15, 36], [13, 48]], dk(B)); poly([[34, 37], [39, 38], [42, 48], [37, 48]], lt(B, .18));
     if (armor) { for (let j = 0; j < 4; j++) for (let i = 0; i < 9; i++) p(13 + i * 3 - (j % 2), 39 + j * 3, dk(B, .45), 2, 1); poly([[3, 46], [7, 37], [15, 36], [14, 44]], tr); poly([[33, 36], [41, 37], [45, 46], [34, 44]], tr); line(5, 44, 14, 42, dk(tr)); line(34, 42, 43, 44, dk(tr)); }
     p(19, 29, sd, 10, 7); poly([[18, 34], [30, 34], [24, 42]], armor ? tr : s); if (!armor) { line(17, 34, 24, 43, tr, 2); line(30, 34, 24, 43, tr, 2); }
     // 臉
-    const w = L.fem ? 9 : 10; poly([[24 - w, 12], [24 + w, 12], [24 + w, 23], [24 + w - 3, 30], [27, L.fem ? 33 : 34], [21, L.fem ? 33 : 34], [24 - w + 3, 30], [24 - w, 23]], s);
+    const w = L.fem || L.hero ? 9 : 10; poly([[24 - w, 12], [24 + w, 12], [24 + w, 23], [24 + w - 3, 30], [27, L.fem ? 33 : 34], [L.hero ? 22 : 21, L.fem ? 33 : 34], [24 - w + 3, 30], [24 - w, 23]], s);
     poly([[24 - w, 12], [24 - w + 3, 12], [24 - w + 3, 24], [21, 33], [24 - w + 3, 30], [24 - w, 23]], sd); p(28, 24, sl, 3, 2); p(24 - w - 1, 20, sd, 2, 5); p(24 + w, 20, s, 1, 5);
     // 五官
-    const br = L.hair, fierce = L.beard === 'full'; for (const [x, m] of [[17, 1], [27, -1]]) { p(x, 20, '#fff8e6', 5, 3); p(x, 19, INK, 5, 1); p(x + 2, 20, L.fem ? '#5a2f1c' : '#2a2024', 2, 3); p(x + 2, 20, '#fff'); if (L.fem) { p(m > 0 ? x - 1 : x + 5, 19, INK, 1, 2); line(x, 16, x + 4, 16, br); } else { line(x, fierce ? 15 : 17 - (m > 0 ? 0 : 1), x + 4, fierce ? 17 : 17 - (m > 0 ? 1 : 0), br, 2); if (fierce && m < 0) { p(x, 16, br, 2, 2); p(x + 3, 15, s, 2, 2); p(x + 3, 14, br, 2, 2); } } p(x, 23, sd, 4, 1); }
+    const br = L.hair, fierce = L.beard === 'full'; for (const [x, m] of [[17, 1], [27, -1]]) { p(x, 20, '#fff8e6', 5, 3); p(x, 19, INK, 5, 1); p(x + 2, 20, L.fem ? '#5a2f1c' : '#2a2024', 2, 3); p(x + 2, 20, '#fff'); if (L.hero) { p(x + 1, 20, '#6a3f22', 3, 3); p(x + 2, 21, INK, 1, 2); p(x + 1, 20, '#fff'); p(m > 0 ? x - 1 : x + 5, 18, INK, 1, 2); line(x - (m > 0 ? 1 : 0), m > 0 ? 15 : 17, x + 4 + (m > 0 ? 0 : 1), m > 0 ? 17 : 15, br); line(x, m > 0 ? 16 : 18, x + 4, m > 0 ? 18 : 16, br); } else if (L.fem) { p(m > 0 ? x - 1 : x + 5, 19, INK, 1, 2); line(x, 16, x + 4, 16, br); } else { line(x, fierce ? 15 : 17 - (m > 0 ? 0 : 1), x + 4, fierce ? 17 : 17 - (m > 0 ? 1 : 0), br, 2); if (fierce && m < 0) { p(x, 16, br, 2, 2); p(x + 3, 15, s, 2, 2); p(x + 3, 14, br, 2, 2); } } p(x, 23, sd, 4, 1); }
     if (L.patch) { p(26, 18, INK, 8, 7); line(14, 15, 34, 20, INK, 1); p(27, 19, '#4a3a3c', 5, 1); }
-    p(24, 21, sd, 1, 4); p(23, 25, dk(s, .3), 3, 1); if (L.fem) { p(22, 28, '#b8392e', 4, 1); p(22, 29, '#d8644e', 3, 1); p(16, 25, mix(s, '#e06a4a', .35), 3, 2); p(30, 25, mix(s, '#e06a4a', .35), 3, 2); } else p(21, 29, dk(s, .5), 6, 1);
+    p(24, 21, sd, 1, 4); p(23, 25, dk(s, .3), 3, 1); if (L.fem) { p(22, 28, '#b8392e', 4, 1); p(22, 29, '#d8644e', 3, 1); p(16, 25, mix(s, '#e06a4a', .35), 3, 2); p(30, 25, mix(s, '#e06a4a', .35), 3, 2); } else if (L.hero) { p(21, 29, '#a8503c', 6, 1); p(27, 28, '#a8503c'); p(22, 30, sl, 4, 1); } else p(21, 29, dk(s, .5), 6, 1);
     if (L.beard) { poly([[19, 27], [24, 26], [29, 27], [30, 29], [24, 28], [18, 29]], h); if (L.beard === 'full') { poly([[14, 22], [16, 22], [18, 29], [22, 31], [26, 31], [30, 29], [32, 22], [34, 22], [33, 32], [28, 38], [20, 38], [15, 32]], h); p(21, 29, '#8a3a30', 6, 1); line(18, 32, 20, 36, hl); line(27, 33, 26, 37, hl); } else if (L.beard === 'short') { poly([[20, 31], [28, 31], [27, 36], [21, 36]], h); p(22, 32, hl, 1, 3); } else if (L.beard === 'thin') poly([[23, 31], [26, 31], [25, 38], [24, 38]], h); else { poly([[18, 30], [30, 30], [29, 40], [25, 47], [22, 47], [19, 40]], h); line(21, 33, 23, 44, hl); line(27, 33, 25, 43, dk(h, .2)); p(21, 29, dk(s, .5), 6, 1); } }
     // 鬢髮與冠
     p(13, 13, h, 3, L.fem ? 14 : 9); p(32, 13, h, 3, L.fem ? 14 : 9);
     switch (L.hat) {
+      case 'hero': poly([[11, 19], [11, 9], [16, 4], [24, 1], [33, 3], [37, 9], [37, 19], [34, 15], [15, 14]], h); poly([[16, 4], [13, 1], [21, 2]], h); poly([[26, 3], [32, 0], [32, 5]], h); p(12, 11, H, 25, 3); p(12, 13, HD, 25, 1); p(14, 11, HL, 7, 1); poly([[13, 10], [22, 8], [20, 14], [17, 18], [17, 14], [13, 20]], h); poly([[22, 8], [30, 8], [27, 13], [23, 17], [24, 12]], h); poly([[29, 8], [36, 10], [35, 19], [32, 14]], h); line(17, 6, 26, 4, hl, 2); line(16, 11, 18, 15, hl); poly([[36, 11], [43, 7], [47, 2], [47, 6], [43, 12], [37, 14]], H); poly([[36, 12], [42, 15], [46, 23], [43, 22], [40, 17], [36, 15]], HD); break;
       case 'scarf': poly([[12, 15], [13, 7], [19, 3], [29, 3], [35, 7], [36, 15]], H); poly([[12, 13], [36, 13], [36, 16], [12, 16]], HD); line(17, 6, 25, 5, HL, 2); line(16, 10, 30, 8, HD); poly([[34, 10], [44, 7], [47, 13], [42, 13], [45, 20], [38, 17], [34, 14]], H); line(36, 12, 43, 10, HD); poly([[15, 16], [21, 16], [16, 20]], h); break;
       case 'band': poly([[12, 15], [13, 6], [20, 3], [29, 3], [35, 7], [36, 15]], h); line(18, 6, 26, 5, hl); p(12, 12, H, 24, 4); p(12, 15, HD, 24, 1); p(22, 11, tr, 5, 5); poly([[36, 12], [43, 15], [41, 19], [36, 16]], H); break;
       case 'bun': poly([[12, 17], [13, 8], [20, 5], [29, 5], [35, 8], [36, 17], [30, 12], [22, 11], [16, 15]], h); oval(24, 4, 6, 3, h); line(20, 3, 25, 2, hl); p(18, 7, H, 13, 2); line(9, 4, 38, 7, tr); p(8, 3, H, 3, 3); line(17, 10, 24, 9, hl); break;
