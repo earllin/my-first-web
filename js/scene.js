@@ -368,6 +368,8 @@
       if (e.t === 'spawn') { if (!units[e.u.id]) addUnit(e.u, S); if (near) { Sound.march(); V.focus(e.u.q, e.u.r); await wait(0.25); } }
       else if (e.t === 'move' || e.t === 'push') { const v = units[e.id]; if (!v) continue; if (near) { V.focus(...e.path[e.path.length - 1]); Sound.march(); await walk(v, e.path); } else walk(v, e.path); }
       else if (e.t === 'leave') removeUnit(e.id);
+      else if (e.t === 'refuse') { if (near) { V.focus(e.q, e.r); Sound.block(); float(hx(e.q, e.r), 1.1, hz(e.r), '拒戰', 'word'); await wait(0.6); } }
+      else if (e.t === 'duel') { if (near) { V.focus(e.q, e.r); await opt.duel(e); } for (const id in e.left) if (units[id]) setTroops(units[id], e.left[id]); }
       else if (e.t === 'attack' || e.t === 'scheme' || e.t === 'burn') {
         const v = units[e.id], x = hx(e.q, e.r), z = hz(e.r); if (near) V.focus(e.q, e.r);
         if (near && (e.tactic || e.t === 'scheme')) { Sound.tactic(); await opt.cutin(e); }

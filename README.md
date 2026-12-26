@@ -12,6 +12,7 @@
 | `js/ai.js` | 電腦勢力行為 |
 | `js/scene.js` | 3D 地形、軍隊與戰鬥演出（three.js） |
 | `js/portrait.js` | 逐人設計的原創武將肖像（SVG） |
+| `js/duel.js` | 武將單挑的畫面與操作（規則在 `core.js`） |
 | `js/sound.js` | 合成音效 |
 | `js/ui.js` | 面板、指令與回合流程 |
 | `vendor/` | three.js r159（MIT 授權） |
