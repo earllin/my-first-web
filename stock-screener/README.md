@@ -42,6 +42,8 @@ python screener.py --serve --capital 1000000
 
 均線每天會變,持有期間請每天更新。5% 上限為自訂值。
 
+公開網頁版:`python build_html.py --publish` 後提交並推送 `docs/index.html`,GitHub Pages 會更新。持股與總資金只存在各人的瀏覽器,不會公開。
+
 ## 持股追蹤(只有 HTML 版)
 
 加入代號、買進日、買進價、股數與進場理由後,每次更新股價會判斷:

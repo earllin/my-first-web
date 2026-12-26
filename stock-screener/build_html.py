@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""把快取資料內建進單一 HTML 檔:python build_html.py"""
+"""把快取資料內建進單一 HTML 檔:python build_html.py。加 --publish 會同時更新公開網頁 docs/index.html。"""
 import json
+import shutil
+import sys
 from datetime import date
 
 import screener as s
@@ -37,3 +39,8 @@ if __name__ == "__main__":
     codes = {x[0] for x in s.fetch_twse(s.Client(1), date.fromisoformat(last))[1]}
     build(db, codes, s.HERE / "stock-screener.html")
     print("已產生 stock-screener.html")
+    if "--publish" in sys.argv:
+        docs = s.HERE.parent / "docs"
+        docs.mkdir(exist_ok=True)
+        shutil.copyfile(s.HERE / "stock-screener.html", docs / "index.html")
+        print("已更新 docs/index.html,提交並推送後才會公開")
