@@ -15,3 +15,18 @@
 | `js/sound.js` | 合成音效 |
 | `js/ui.js` | 面板、指令與回合流程 |
 | `vendor/` | three.js r159（MIT 授權） |
+
+---
+
+# 霧海燈誓（`mistlamp/`）
+
+原創的回合制戰棋遊戲：帶領見習燈守洛汐與同伴，用五章戰役點亮被海霧吞沒的群島。用瀏覽器開啟 `mistlamp/index.html` 即可遊玩。
+
+| 檔案 | 內容 |
+| --- | --- |
+| `mistlamp/js/data.js` | 職業、角色、地形、五章關卡與劇情 |
+| `mistlamp/js/core.js` | 規則引擎與電腦行動（不依賴 DOM） |
+| `mistlamp/js/art.js` | 程式繪製的角色、立繪、地形與場景 |
+| `mistlamp/js/sound.js` | 合成配樂與音效 |
+| `mistlamp/js/ui.js` | 畫面、操作與流程 |
+| `mistlamp/test/sim.js` | 關卡檢查與平衡模擬：`node mistlamp/test/sim.js 40` |
