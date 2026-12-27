@@ -169,7 +169,7 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 <p><label class="file">匯入檔案<input type="file" id="file" accept=".csv,.txt,text/csv" multiple></label></p>
 <ul>
 <li>可一次選多個檔案,程式會自己分辨。同一天要先有上市資料,才能匯入上櫃。</li>
-<li>籌碼每週更新一次。漏掉一週,逐週下降的判斷就不準。</li>
+<li>籌碼每週更新一次。漏掉一週或沒有最近一週,鱷魚口會停止提供候選,補齊後恢復。</li>
 <li>這是收盤資料,不是盤中報價。</li>
 <li>損益已扣估算的手續費(買賣各 0.1425%)與證交稅(0.3%),未計券商折扣、最低手續費與股利。</li>
 <li>股價更新、總資金與持股只存在這個瀏覽器,不會上傳。</li>
@@ -410,20 +410,45 @@ const METHODS = [
 const tick = p => p < 10 ? .01 : p < 50 ? .05 : p < 100 ? .1 : p < 500 ? .5 : p < 1000 ? 1 : 5;
 const tickDown = p => +(Math.floor(p / tick(p) + 1e-6) * tick(p)).toFixed(2);
 const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+// a 明確大於 b。留一點容差,避免加總誤差讓相等的均線被判成大於(與 screener.py 的 above 相同)
+const above = (a, b) => a > b + 1e-9;
+// 某一週(以星期一的毫秒數表示)是否確定整週休市。沒有股價、又沒有休市紀錄的日子,當成不確定
+function shutWeeks() {
+  const off = new Set([...(BASE.off || []), ...(S.off || [])]), open = new Set([...S.days, ...S.hist.map(x => x[0])]);
+  return m => [0, 1, 2, 3, 4].every(i => { const d = new Date(m + i * DAY).toISOString().slice(0, 10); return off.has(d) && !open.has(d); });
+}
+const monday = t => t - (new Date(t).getUTCDay() + 6) % 7 * DAY;
+// 集保週別能不能判斷連續下降(與 screener.py 的 weeks_problem 相同)。可以回傳空字串
+function weeksProblem(weeks, need, lastDay, shut) {
+  if (weeks.length < need) return "short";
+  const m = weeks.map(w => monday(ymd(w)));
+  const skipped = (a, b) => { for (let t = a + 7 * DAY; t < b; t += 7 * DAY) if (!shut(t)) return true; return false; };
+  if (weeks.some(w => ymd(w) > Date.parse(lastDay))) return "future";
+  if (m.some((x, i) => i && (x <= m[i - 1] || skipped(m[i - 1], x)))) return "gap";
+  return skipped(m.at(-1), monday(Date.parse(lastDay))) ? "stale" : "";
+}
+const PROBLEMS = {short: "集保資料週數不足,無法判斷籌碼。", future: "集保資料晚於股價日期,不可使用。請先更新股價。",
+  gap: "集保資料中間有缺週,不能判斷連續下降。請補齊缺的那一週。", stale: "集保資料已過期,缺最近一週。請下載並匯入本週集保籌碼,更新前不提供籌碼候選。"};
 function compute() {
-  const n = S.days.length, ma = avg(S.idx.slice(-20)), bull = S.idx.at(-1) > ma,
-    season = S.hist.length >= 60 ? avg(S.hist.slice(-60).map(x => x[1])) : null, attack = season !== null && S.idx.at(-1) > season;
-  const M = METHODS.find(m => m.id === (S.m || (S.k === 2 ? "croc2" : "croc3"))) || METHODS[0], K = M.weeks || 3, all4 = Object.keys(S.chips).sort().slice(-4), weeks = all4.slice(-K - 1), otcEnd = S.days.indexOf(S.otcDay) + 1;
-  const out = {day: S.days.at(-1), index: S.idx.at(-1), ma, bull, season, attack, weeks, K, method: M.id, strong: n > 60 ? [] : null, picks: [], watch: [], unknown: [], liquid: 0};
+  const n = S.days.length, ma = n >= 20 ? avg(S.idx.slice(-20)) : null, bull = ma !== null && above(S.idx.at(-1), ma),
+    season = S.hist.length >= 60 ? avg(S.hist.slice(-60).map(x => x[1])) : null, attack = season !== null && above(S.idx.at(-1), season);
+  const M = METHODS.find(m => m.id === (S.m || (S.k === 2 ? "croc2" : "croc3"))) || METHODS[0], K = M.weeks || 3, otcEnd = S.days.indexOf(S.otcDay) + 1;
+  // 上市與上櫃的股價日期可能不同,各自只用不晚於自己股價日期的籌碼
+  const shut = shutWeeks(), chipsFor = day => Object.fromEntries([3, 2].map(k => {
+    const w = Object.keys(S.chips).filter(x => ymd(x) <= Date.parse(day)).sort().slice(-k - 1);
+    return [k, {weeks: w, problem: weeksProblem(w, k + 1, day, shut)}];
+  }));
+  const chipSet = {T: chipsFor(S.days.at(-1)), O: chipsFor(S.otcDay)}, {weeks, problem} = chipSet.T[K];
+  const out = {day: S.days.at(-1), index: S.idx.at(-1), ma, bull, season, attack, weeks, problem, K, method: M.id, strong: n > 60 ? [] : null, picks: [], watch: [], unknown: [], liquid: 0};
   const capital = S.capital ?? 1e6, rank = [], rows = [];
   for (const code in S.q) {
     const [name, mkt, C, V] = S.q[code], end = mkt === "O" ? otcEnd : n;
     if (end < 21) continue;
     const c = C.slice(end - 21, end), v = V.slice(end - 20, end).filter(x => x != null);
-    if (c.some(x => x == null) || avg(v) < MIN_VALUE) continue;
+    if (c.some(x => x == null) || !v.length || avg(v) < MIN_VALUE) continue;
     out.liquid++;
     const close = c[20], ma20 = avg(c.slice(1)), prev = Math.max(...c.slice(0, 20));
-    const breakout = close > ma20 && close > prev;
+    const breakout = above(close, ma20) && above(close, prev);
     const low = +(prev + tick(prev)).toFixed(2), high = Math.max(low, tickDown(prev * 1.05)), stop = tickDown(ma20);
     const size = (money, risk) => high > stop ? Math.floor(Math.min(money * risk / (high - stop), money * .2 / high)) : 0;
     const row = {code, name, otc: mkt === "O", close, low, high, trim: tickDown(avg(c.slice(-5))), stop, loss: stop / high - 1,
@@ -439,13 +464,13 @@ function compute() {
     const p = end > 60 ? C.slice(end - 61, end) : [];
     if (p.length === 61 && !p.some((x, i) => x == null || i && Math.abs(x / p[i - 1] - 1) > .105)) {
       row.gain = p[60] / p[0] - 1;
-      row.fit.trend = avg(p.slice(-5)) > avg(p.slice(-20)) && avg(p.slice(-20)) > avg(p.slice(-60));
-      const trial = attack ? 0 : size(capital * .25, .01);
-      rank.push([row, {...row, shares: trial, first: Math.floor(trial / 3), action: way}]);
+      row.fit.trend = above(avg(p.slice(-5)), avg(p.slice(-20))) && above(avg(p.slice(-20)), avg(p.slice(-60)));
+      const trial = attack || season === null ? 0 : size(capital * .25, .01);      // 不足 60 天不知道是不是爛盤,不給股數
+      rank.push([row, {...row, shares: trial, first: Math.floor(trial / 3), action: season === null ? "防守,只觀察" : way}]);
     }
     for (const k of [3, 2]) {
-      const w = all4.slice(-k - 1).map(x => S.chips[x][code]);
-      if (w.length <= k || w.some(x => !x)) { if (k === K && M.weeks && breakout) out.unknown.push(code + " " + name); continue; }
+      const use = chipSet[mkt][k], w = use.weeks.map(x => S.chips[x][code]);
+      if (use.problem || w.some(x => !x)) { if (k === K && M.weeks && breakout) out.unknown.push(code + " " + name); continue; }
       row.fit["croc" + k] = w.every((x, i) => !i || x[0] < w[i - 1][0] - 1e-9) && w[k][1] > w[0][1] + 1e-9;
       if (k === K) Object.assign(row, {retail: w[k][0], rchg: w[k][0] - w[0][0], big: w[k][1], bchg: w[k][1] - w[0][1]});
     }
@@ -642,7 +667,7 @@ function renderToday(r, now) {
   todo.push(r.attack ? `有 <a href="#pick">${can.length} 檔候選</a>在買進區間內。寫得出理由才買。` : '不買新股票,保留現金。可看<a href="#bear">爛盤頁</a>的試驗名單。');
   todo.push('<a href="#etf">ETF</a> 定期定額照常扣款,不看季線。');
   $("todayout").innerHTML = `<h1>${state[0]}:${state[1]}</h1><p class="lead">股價日期 ${r.day}</p>
-    <div class="grid">${card("加權指數", int(r.index), `月線 ${int(r.ma)}`)}${card("與季線距離", r.season ? sg(gap(r)) + "%" : "-", r.season ? `季線 ${int(r.season)}` : "資料不足", r.season ? r.attack ? "up" : "down" : "")}
+    <div class="grid">${card("加權指數", int(r.index), r.ma ? `月線 ${int(r.ma)}` : "月線資料不足")}${card("與季線距離", r.season ? sg(gap(r)) + "%" : "-", r.season ? `季線 ${int(r.season)}` : "資料不足", r.season ? r.attack ? "up" : "down" : "")}
     ${card("候選股票", now(r.picks).length, METHODS.find(m => m.id === r.method).name + (r.attack ? `,可買 ${can.length} 檔` : ",只觀察"))}${card("持股要動作", act.length, `共 ${lots.filter(h => h.n).length} 筆`, act.length ? "act" : "")}</div>
     <h2>今天做什麼</h2><ol>${todo.map(t => `<li>${t}</li>`).join("")}</ol>
     <h2>大盤與季線</h2><div class="card" id="chart"></div>`;
@@ -650,13 +675,13 @@ function renderToday(r, now) {
 }
 function renderBear(r, now) {
   const list = r.strong && now(r.strong);
-  $("bearout").innerHTML = `<h1>爛盤怎麼做</h1><p class="lead">${r.attack ? "大盤目前在季線上,這一頁暫時用不到。" : `大盤低於季線 ${Math.abs(gap(r) || 0).toFixed(1)}%,現在適用。`}</p>
+  $("bearout").innerHTML = `<h1>爛盤怎麼做</h1><p class="lead">${r.attack ? "大盤目前在季線上,這一頁暫時用不到。" : r.season === null ? "大盤資料不足 60 天,無法判斷現在是不是爛盤。" : `大盤低於季線 ${Math.abs(gap(r) || 0).toFixed(1)}%,現在適用。`}</p>
     <p class="warn">測過的爛盤方法中,沒有一種被證明能穩定賺錢。預設做法是保留現金。</p>
     <h2>先做這些</h2><ol><li>不買新的一般候選股。</li><li>持股照原規則下車,不攤平。</li><li>不買反向 ETF 長抱。測過的 5 種順勢規則全部虧損。</li><li>已在定期定額的大盤 ETF,不因為跌破季線就停。一直持有的長期報酬較高。</li></ol>
     <h2>試驗:爛盤強勢股</h2>
     <p>大盤跌、它卻強,是動能的概念。條件:60 日漲幅排在前 5%,而且今天突破 20 日新高。上下車規則與一般候選相同。</p>
     <p>回測 85 筆,平均每筆 +0.93%,95% 區間 -4.01% 至 +7.21%,最差一筆 -31.8%。樣本少,很可能只是湊巧。<b>請先紙上交易。</b>下表股數只用平常四分之一的規模,是上限,不是建議。</p>
-    ${!list ? "<p>股價歷史不足 61 天,無法計算。</p>" : r.attack ? "<p>大盤在季線上,不使用這份名單。</p>" : `<h3>今天符合(${list.length})</h3>` + table(list, STRONG)}
+    ${!list ? "<p>股價歷史不足 61 天,無法計算。</p>" : r.season === null ? "<p>大盤資料不足 60 天,無法判斷是不是爛盤,不提供試單名單。</p>" : r.attack ? "<p>大盤在季線上,不使用這份名單。</p>" : `<h3>今天符合(${list.length})</h3>` + table(list, STRONG)}
     <h2>不建議:跌深買進</h2>
     <p>低於季線 10% 時買進、抱 20 天。2010 年後 10 次平均 +3.00%,看起來很好;但 2001 至 2009 年 14 次平均 -1.51%,2008 年會連續虧損。</p>
     ${r.season && gap(r) < -10 ? "<p><b>現在正好符合這個條件。</b>歷史結果好壞參半,不能當成買進訊號。</p>" : ""}
@@ -798,11 +823,7 @@ async function loadFeeds() {
 function render() {
   const r = window.result = compute(), stale = S.otcDay < r.day, warn = [];
   const now = rows => stale ? rows.filter(x => !x.otc) : rows;
-  if (r.weeks.length <= r.K) warn.push(`集保資料不足 ${r.K + 1} 週,無法判斷籌碼。`);
-  else {
-    if (Date.parse(r.day) - ymd(r.weeks.at(-1)) > 8 * 864e5) warn.push(`籌碼停在 ${r.weeks.at(-1)},已超過一週,請下載並匯入本週集保籌碼。`);
-    if (r.weeks.some((w, i) => i && ymd(w) - ymd(r.weeks[i - 1]) > 10 * 864e5)) warn.push("集保資料中間有缺週,逐週下降的判斷不準。");
-  }
+  if (r.problem) warn.push(PROBLEMS[r.problem] + (r.weeks.length ? `目前有 ${r.weeks.join("、")}。` : ""));
   const holes = missingDays().filter(d => d < r.day);
   if (holes.length) warn.push(`中間缺 ${holes.join("、")} 的股價。若那天是交易日請補匯入,否則均線會算錯;若是休市可忽略。`);
   if (framed) warn.push("網頁開在預覽視窗裡,更新與儲存可能被擋。請下載檔案,用 Chrome 或 Edge 開啟。");
@@ -815,10 +836,10 @@ function render() {
     <p><b>回測:</b>${M.bt[0]},${M.bt[1]} 筆,勝率 ${M.bt[2]},平均每筆 ${M.bt[3]}(95% 區間 ${M.bt[4]}),相對大盤 ${M.bt[5]}。<b>${M.bt[6]}</b></p></div>`;
   $("mtable").innerHTML = `<div class="s text"><table><tr>${["方法", "條件", "期間", "筆數", "勝率", "平均每筆", "95% 區間", "相對大盤", "結論"].map(x => `<th>${x}</th>`).join("")}</tr>${METHODS.map(m =>
     `<tr>${[m.name, m.rule, ...m.bt].map(x => `<td>${x}</td>`).join("")}</tr>`).join("")}</table></div>`;
-  let h = `<p>股價日期 <b>${r.day}</b>。<b>${!r.attack ? "防守(大盤在季線下,空手等,不給買進股數)" : r.bull ? "進攻(大盤在季線與月線上)" : "進攻但減半(大盤在季線上、月線下)"}</b>。
+  let h = `<p>股價日期 <b>${r.day}</b>。<b>${r.season === null ? "大盤資料不足 60 天,無法判斷季線,先防守" : !r.attack ? "防守(大盤在季線下,空手等,不給買進股數)" : r.bull ? "進攻(大盤在季線與月線上)" : "進攻但減半(大盤在季線上、月線下)"}</b>。
     籌碼期間 ${r.weeks[0] || "無"} 至 ${r.weeks.at(-1) || "無"}。流動性達標 ${r.liquid} 檔。</p>`;
   h += `<h2>${r.attack ? "候選" : "防守中,只觀察不買"}:${M.name}(${now(r.picks).length})</h2>` + table(now(r.picks), cols);
-  if (r.unknown.length) h += `<details><summary>已突破但籌碼資料不全,未判斷(${r.unknown.length})</summary><p>${esc(r.unknown.join("、"))}</p></details>`;
+  if (r.unknown.length) h += `<details><summary>已突破但籌碼資料無法使用,未判斷(${r.unknown.length})</summary><p>${esc(r.unknown.join("、"))}</p></details>`;
   if (stale) h += `<h2>上櫃候選:股價停在 ${S.otcDay},請下載並匯入上櫃股價檔</h2>` + table(r.picks.filter(x => x.otc), cols);
   if (M.watch) h += `<h2>觀察:${M.watch}(${now(r.watch).length})</h2>` + (M.weeks ? `<p class="small">只涵蓋已有 ${r.K + 1} 週籌碼資料的股票。每週匯入,資料會逐步補齊。</p>` : "") +
     (r.strong || M.weeks ? table(now(r.watch), cols) : "<p>股價歷史不足 61 天,無法計算。</p>");

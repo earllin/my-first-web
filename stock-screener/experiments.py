@@ -44,11 +44,12 @@ def chips():
     for w, c, r, g in db.execute("select * from chips where retail is not null"):
         C.setdefault(c, {})[w] = (r, g)
     sample = [r[0] for r in db.execute("select code from sample2 order by market, ord")]
+    shut = s.shut_weeks(days)
 
     def chip(c, i, k):
         """連續 k 週。由新到舊檢查,因為歷史籌碼就是這個順序補的。"""
         j = bisect_left(weeks, days[i].replace("-", ""))
-        if j < k + 1:
+        if j < k + 1 or s.weeks_problem(weeks[j - k - 1:j], days[i], shut):
             return None
         v = [C.get(c, {}).get(w) for w in weeks[j - k - 1:j]]
         for new, old in zip(v[::-1], v[-2::-1]):

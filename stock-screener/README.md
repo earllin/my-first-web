@@ -34,6 +34,13 @@ python screener.py --serve --capital 1000000
 籌碼符合但未突破者列為「觀察」。股數以買進上限與月線停損計算,單筆風險 1%,單檔上限 20%,第一筆 1/3;
 **大盤開關:加權指數在季線(60 日)下只觀察、不給股數**;在季線上、月線下時風險減半。參數可用 `--help` 查看,其餘在 `screener.py` 開頭。
 
+**籌碼資料的使用條件:** 不符合時不判斷鱷魚口,候選與觀察都留空。
+
+- 相鄰兩份集保資料之間、最新一份與股價日期之間,不可有開過市卻沒有資料的一週。整週休市(例如農曆年)不算缺。
+- 不使用日期晚於股價日期的籌碼。
+
+大盤不足 60 個交易日時,所有新倉股數為 0,包含爛盤試單。
+
 快速版鱷魚口只看連 2 週(`--fast`,網站在選股頁切換)。1 週版測過沒有效果,不提供。
 
 選股頁另有四種不看籌碼的方法:純突破、帶量突破、均線多頭、強勢動能(`screener.py` 的 `screen_by()`)。命令列版的報告只有鱷魚口。六種方法都沒有證據能賺錢,數字見選股頁或 `STRATEGY.md` 第 2 節。
@@ -49,6 +56,8 @@ python screener.py --serve --capital 1000000
 | 全部下車 | 收盤跌破月線,或進場理由消失,或 3 天沒脫離成本 |
 
 均線每天會變,持有期間請每天更新。5% 上限為自訂值。
+
+只改了網頁模板、沒有新資料時,用 `python build_html.py --repack` 沿用原有資料重新產生。
 
 公開網頁版:`python build_html.py --publish` 後提交並推送 `docs/index.html`,GitHub Pages 會更新。持股與總資金只存在各人的瀏覽器,不會公開。
 
@@ -112,4 +121,4 @@ python screener.py --serve --capital 1000000
 - 觀察名單要每週執行、累積 4 週集保資料後才涵蓋全市場。
 - 興櫃不在範圍內。
 
-資料來源:證交所、櫃買中心、集保結算所。測試:`python test_screener.py`,瀏覽器測試:`node test_browser.js`(需要 playwright)
+資料來源:證交所、櫃買中心、集保結算所。測試:`python -m unittest test_screener test_boundaries`,瀏覽器測試:`node test_browser.js`(需要 playwright)

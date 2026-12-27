@@ -52,17 +52,83 @@ def make_db(index):
     return db
 
 
+def boundary_dbs():
+    """資料有缺口的情境。每一個都要讓 HTML 與 Python 得到相同結果。"""
+    up, down = INDEX["attack"], INDEX["defend"]
+
+    def chips(db, old, new):
+        db.execute("update chips set day=? where day=?", (new, old))
+        return db
+
+    def holiday(db):        # 05-25 至 05-29 整週休市,籌碼也跟著沒有那一週
+        for t in ("days", "hist", "quotes"):
+            db.execute(f"delete from {t} where day between '2026-05-25' and '2026-05-29'")
+        return chips(chips(db, "20260522", "20260515"), "20260529", "20260522")
+
+    def short(db, n):       # 大盤只有 n 天
+        cut = db.execute("select day from hist order by day desc limit 1 offset ?", (n - 1,)).fetchone()[0]
+        for t in ("days", "hist", "quotes"):
+            db.execute(f"delete from {t} where day<?", (cut,))
+        return db
+
+    def future(db):         # 多一週晚於股價日期、而且會改變結果的籌碼
+        db.execute("insert into chips select '20260619', code, retail + 5, big - 5 from chips where day='20260612'")
+        return db
+    yield "gap", chips(make_db(up), "20260522", "20260515")
+    yield "gap2", chips(chips(make_db(up), "20260522", "20260515"), "20260529", "20260522")
+    yield "holiday", holiday(make_db(up))
+    stale = make_db(up)
+    for old, new in zip(WEEKS, ["20260515", *WEEKS]):
+        chips(stale, old, new)
+    yield "stale", stale
+    yield "future", future(make_db(up))
+    yield "short59", short(make_db(down), 59)
+    yield "short60", short(make_db(up), 60)
+    yield "short61", short(make_db(down), 61)
+
+
+def random_db(seed):
+    """隨機資料:缺成交、缺金額、流動性與均線在臨界值、平盤、隨機缺籌碼與缺週。"""
+    rnd, db = random.Random(seed), s.open_db(":memory:")
+    days = weekdays(rnd.randint(45, 80))
+    slope, level = rnd.choice([-60, -5, 0, 5, 60]), 20000.1
+    index = [round(level + slope * i + (rnd.gauss(0, 100) if slope else 0), 2) for i in range(len(days))]
+    db.executemany("insert into hist values(?,?)", zip(days, index))
+    db.executemany("insert into days values(?,?)", list(zip(days, index))[-65:])
+    for k in range(150):
+        code, price = str(1101 + k), rnd.choice([9.95, 49.95, 99.9, 499.5, 999])
+        move, hole = rnd.choice([0, 0.001, 0.02]), rnd.choice([0, 0, 0.01])
+        for d in days[-65:]:
+            price = max(1, round(price * (1 + (rnd.gauss(0.002, move) if move else 0)), 2)) if move else price
+            value = rnd.choice([49995000, 49994999, 50000000, 50005000, 100000000, 1e5 * rnd.randint(1, 3000)])
+            if k % 25 == 0:
+                value = None
+            if rnd.random() >= hole:
+                db.execute("insert into quotes values(?,?,?,?,?)", (d, code, f"測試{k}", price, value))
+        retail, big = rnd.uniform(20, 40), rnd.uniform(40, 55)
+        for w in ["20260515", *WEEKS]:
+            retail, big = retail + rnd.choice([-.5, -.5, -.5, 0, .3]), big + rnd.choice([.4, .4, 0, -.2])
+            if rnd.random() > .03:
+                db.execute("insert into chips values(?,?,?,?)", (w, code, round(retail, 2), round(big, 2)))
+    if rnd.random() < .4:
+        db.execute("delete from chips where day=?", (rnd.choice(WEEKS),))
+    return db
+
+
 def expected(db, otc, k=3, method=None):
     m = s.market_state(db)
     stats = s.price_stats(db, m["day"], 5e7)
-    picks, watch, unknown = s.screen(db, stats, WEEKS[-k - 1:], m, CAPITAL, RISK)
+    weeks = s.latest_weeks([r[0] for r in db.execute("select distinct day from chips")], m["day"], k)
+    picks, watch, unknown = s.screen(db, stats, weeks, m, CAPITAL, RISK) if len(weeks) > k else ([], [], [c for c, x in stats.items() if x["breakout"]])
     if method:
         (picks, watch), unknown = s.screen_by(db, stats, method, m, CAPITAL, RISK), []
+    strong = s.strong(db, stats, m, CAPITAL, RISK)
     f = lambda rows: sorted([r["code"], r["close"], r["buy_low"], r["buy_high"], r["trim"], r["stop"],
                              r["shares"], r["first"], r["action"], r["code"] in otc] for r in rows)
     return {"day": m["day"], "attack": bool(m["attack"]), "bull": bool(m["bull"]),
             "picks": f(picks), "watch": f(watch), "unknown": len(unknown),
-            "strong": f(s.strong(db, stats, m, CAPITAL, RISK))}
+            "problem": s.chips_problem(db, weeks, m["day"]) if len(weeks) > k else "short",
+            "strong": None if strong is None else f(strong)}
 
 
 def twse_reply(db, day):
@@ -104,6 +170,11 @@ def main(out):
         result[name + "-croc2"] = expected(db, codes - twse, s.FAST_WEEKS)
         for method in ("breakout", "volume", "trend", "strong"):
             result[f"{name}-{method}"] = expected(db, codes - twse, method=method)
+    edges = {}
+    for name, db in [*boundary_dbs(), *((f"random{i}", random_db(i)) for i in range(20))]:
+        build_html.build(db, twse, out / f"{name}.html")
+        edges[name] = {m: expected(db, codes - twse, 2 if m == "croc2" else 3, m if m[:4] != "croc" else None)
+                       for m in ("croc3", "croc2", "breakout", "volume", "trend", "strong")}
     # 更新測試:少最後兩天股價與最後一週籌碼,由網頁自己補上
     db = make_db(INDEX["attack"])
     days = weekdays(2)
@@ -120,7 +191,7 @@ def main(out):
     db.execute("delete from chips where day=?", (WEEKS[-1],))
     build_html.build(db, twse, out / "cut.html", 2)
     (out / "expected.json").write_text(json.dumps(
-        {"states": result, "replies": replies, "days": days, "today": (LAST + timedelta(days=1)).isoformat()},
+        {"states": result, "edges": edges, "replies": replies, "days": days, "today": (LAST + timedelta(days=1)).isoformat()},
         ensure_ascii=False), encoding="utf-8")
 
 

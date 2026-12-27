@@ -204,12 +204,17 @@ def trade(x, i, prev):
     return e, last, (got + left * net(x.c[last])) / cost - 1, "期末未出場"
 
 
-def chip_ok(get, weeks, day):
-    """只用訊號日之前的集保週資料,由新到舊檢查以減少查詢。資料不足回傳 None。"""
+def chip_ok(get, weeks, day, shut=lambda m: False):
+    """只用訊號日之前的集保週資料,由新到舊檢查以減少查詢。資料不足、缺週或過期回傳 None。
+
+    shut 由 s.shut_weeks(交易日) 產生,用來分辨整週休市與缺資料。
+    """
     k = bisect_left(weeks, day.replace("-", ""))
     if k < 4:
         return None
     w = weeks[k - 4:k]
+    if s.weeks_problem(w, day, shut):
+        return None
     a = get(w[3])
     for older in (w[2], w[1], w[0]):
         b = get(older)
@@ -249,6 +254,7 @@ def chips(db, market, minutes, delay):
     days, X = load(db)
     listed = {r[0] for r in db.execute("select code from listed")}
     X = {c: x for c, x in X.items() if (c in listed) == (market == "T")}
+    shut = s.shut_weeks(days)
     start = first_day(days, weeks)
     order = sorted(c for c, x in X.items() if any(signal(x, i) for i in range(start, len(days))))
     random.Random(SEED).shuffle(order)
@@ -270,7 +276,7 @@ def chips(db, market, minutes, delay):
         # 查每個訊號日,讓「籌碼符合」與「不符合」都能比較
         for i in range(start, len(days)):
             if signal(X[code], i):
-                chip_ok(get, weeks, days[i])
+                chip_ok(get, weeks, days[i], shut)
         db.execute("insert into sample2 values(?,?,?)", (market, k, code))
         db.commit()
         print(k + 1, code, len(cache), flush=True)
@@ -320,7 +326,7 @@ def report(db):
     days, X = load(db)
     weeks = [r[0] for r in db.execute("select day from weeks order by day")]
     listed = {r[0] for r in db.execute("select code from listed")}
-    start, n = first_day(days, weeks), len(days)
+    start, n, shut = first_day(days, weeks), len(days), s.shut_weeks(days)
     ix = {"T": dict(db.execute("select * from twii")), "O": dict(db.execute("select * from idx"))}
     ix = {m: [v.get(d) for d in days] for m, v in ix.items()}
     mk = lambda c: "T" if c in listed else "O"
@@ -340,8 +346,8 @@ def report(db):
     for c in sample:
         get = C.get(c, {}).get
         base += allp[c]
-        ok += go(c, lambda i: chip_ok(get, weeks, days[i]) is True)
-        no += go(c, lambda i: chip_ok(get, weeks, days[i]) is False)
+        ok += go(c, lambda i: chip_ok(get, weeks, days[i], shut) is True)
+        no += go(c, lambda i: chip_ok(get, weeks, days[i], shut) is False)
     print(f"隨機抽樣 {len(sample)} 檔(上市 {sum(c in listed for c in sample)})")
     summary("B 抽樣股,只看突破", base, bench)
     summary("C 抽樣股,突破+鱷魚口(本程式)", ok, bench)

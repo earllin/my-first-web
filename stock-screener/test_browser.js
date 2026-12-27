@@ -14,7 +14,7 @@ const read = page => page.evaluate(() => {
   const f = rows => rows.map(r => [r.code, r.close, r.low, r.high, r.trim, r.stop, r.shares, r.first, r.action, r.otc])
     .sort((a, b) => a[0] < b[0] ? -1 : 1);
   return {day: result.day, attack: result.attack, bull: result.bull,
-    picks: f(result.picks), watch: f(result.watch), unknown: result.unknown.length, strong: f(result.strong)};
+    picks: f(result.picks), watch: f(result.watch), unknown: result.unknown.length, problem: result.problem, strong: result.strong && f(result.strong)};
 });
 const go = (page, id) => page.evaluate(x => { location.hash = x; route(); }, id);
 const PAGES = ["today", "etf", "pick", "hold", "bear", "gooaye", "method", "data"];
@@ -36,7 +36,6 @@ async function open(browser, file, errors) {
 }
 
 async function offline(browser, tmp, errors) {
-  execFileSync(PY, [FIX, tmp], {stdio: "inherit"});
   const E = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8"));
 
   // 1. 三種大盤狀態,HTML 與 Python 必須逐筆相同
@@ -122,6 +121,62 @@ async function offline(browser, tmp, errors) {
   assert(shares(twseOnly(await read(page))) > shares(e) * 1.9, "資金加倍,股數應約加倍");
   await page.context().close();
   console.log("通過 斷線與資金調整");
+}
+
+// 資料有缺口時,兩版仍要逐筆相同,而且不可給出不該有的訊號
+async function boundaries(browser, tmp, errors) {
+  const {edges: X} = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8"));
+  // 先確認 Python 的結果本身正確:[3 週版問題, 2 週版問題]
+  const want = {gap: ["gap", ""], gap2: ["gap", "gap"], holiday: ["", ""], stale: ["stale", "stale"], future: ["", ""], short59: ["", ""], short60: ["", ""], short61: ["", ""]};
+  for (const [name, [p3, p2]] of Object.entries(want)) {
+    const e = X[name];
+    assert.deepStrictEqual([e.croc3.problem, e.croc2.problem], [p3, p2], name);
+    for (const m of ["croc3", "croc2"]) if (e[m].problem) assert.deepStrictEqual([e[m].picks, e[m].watch, e[m].unknown > 5], [[], [], true], `${name} ${m} 不可有訊號`);
+    else assert(e[m].picks.length > 5, `${name} ${m} 應有候選`);
+  }
+  for (const m in X.short59) assert([...X.short59[m].picks, ...X.short59[m].watch, ...X.short59[m].strong || []].every(r => r[6] === 0 && r[7] === 0), "大盤不足 60 天,股數必須是 0");
+  assert.strictEqual(X.short60.croc3.attack, true);
+  let count = 0;
+  for (const [name, methods] of Object.entries(X)) {
+    const page = await open(browser, path.join(tmp, name + ".html"), errors);
+    for (const m in methods) {
+      const got = await page.evaluate(id => { S.m = id; render(); }, m).then(() => read(page)), {problem, ...rest} = methods[m];
+      if (m.startsWith("croc")) assert.strictEqual(got.problem, problem, `${name} ${m}`); else { delete rest.unknown; delete got.unknown; }
+      delete got.problem;
+      assert.deepStrictEqual(got, rest, `${name} ${m}`);
+      count += rest.picks.length + rest.watch.length;
+      assert.doesNotMatch(await page.textContent("main"), /undefined|NaN/, `${name} ${m}`);
+    }
+    await page.evaluate(() => { S.m = "croc3"; render(); });
+    const text = await page.textContent("#warn");
+    if (/gap/.test(name)) assert.match(text, /中間有缺週/); else if (name === "stale") assert.match(text, /已過期/); else if (want[name]) assert.doesNotMatch(text, /集保/);
+    await page.context().close();
+  }
+  // 大盤不足 60 天但個股有 61 天:爛盤試單也要歸零
+  const page = await open(browser, path.join(tmp, "defend.html"), errors);
+  assert(await page.evaluate(() => { render(); return result.strong.some(r => r.shares > 0); }));
+  await page.evaluate(() => { S.hist = S.hist.slice(-59); render(); });
+  assert(await page.evaluate(() => result.season === null && result.strong.length > 0 && [...result.strong, ...result.picks].every(r => r.shares === 0 && r.first === 0 && r.action === "防守,只觀察")));
+  await go(page, "bear");
+  assert.match(await page.textContent("#bearout"), /不足 60 天,無法判斷是不是爛盤,不提供試單名單/);
+  // 只有上櫃股價落後:上櫃股票不可用比自己股價還新的籌碼,上市不受影響
+  await page.goto(pathToFileURL(path.join(tmp, "attack.html")).href);
+  const before = await read(page);
+  await page.evaluate(() => { S.otcDay = "2026-06-11"; render(); });
+  let r = await page.evaluate(() => [result.picks.filter(x => x.otc).length, result.picks.filter(x => !x.otc).length, result.problem]);
+  assert.deepStrictEqual(r, [0, before.picks.filter(x => !x[9]).length, ""], "2026-06-11 只有 3 週籌碼可用");
+  // 還沒更新股價就先匯入新一週籌碼:結果不可改變
+  await page.reload();
+  await page.evaluate(() => { S.chips["20260619"] = Object.fromEntries(Object.entries(S.chips["20260612"]).map(([c, x]) => [c, [x[0] + 5, x[1] - 5]])); render(); });
+  assert.deepStrictEqual(await read(page), before, "未來的籌碼不可影響結果");
+  // 沒有休市紀錄的空週當成缺資料;有紀錄才算休市
+  await page.goto(pathToFileURL(path.join(tmp, "holiday.html")).href);
+  assert.strictEqual(await page.evaluate(() => { BASE.off = S.off = []; render(); return result.problem; }), "gap");
+  assert.strictEqual(await page.evaluate(() => { S.off = ["2026-05-25", "2026-05-26", "2026-05-27", "2026-05-28", "2026-05-29"]; render(); return result.problem; }), "");
+  // 全部日子都沒有成交金額的股票,不可通過流動性門檻
+  assert.strictEqual(await page.evaluate(() => { const c = result.picks[0].code; S.q[c][3].fill(null); render(); return result.picks.some(x => x.code === c); }), false);
+  await page.context().close();
+  console.log(`通過 資料邊界:${Object.keys(X).length} 種情境乘 6 種方法,共 ${count} 筆與 Python 相同`);
 }
 
 async function files(browser, tmp, errors) {
@@ -421,7 +476,14 @@ async function live(browser, tmp, errors) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "screener-")), errors = [];
   const browser = await chromium.launch();
   try {
-    for (const step of process.argv.includes("--live") ? [live] : [offline, files, holdings, etf, feeds, local]) await step(browser, tmp, errors);
+    if (process.argv.includes("--live")) await live(browser, tmp, errors);
+    else {
+      execFileSync(PY, [FIX, tmp], {stdio: "inherit"});
+      const steps = [offline, boundaries, files, async (...a) => { await holdings(...a); await etf(...a); }, feeds, local];      // 各用自己的分頁,可同時跑;ETF 會用到持股的備份檔
+      const failed = (await Promise.allSettled(steps.map(f => f(browser, tmp, errors)))).filter(x => x.status === "rejected");
+      for (const x of failed.slice(1)) console.error("失敗:", x.reason.message.slice(0, 1500));
+      if (failed.length) throw failed[0].reason;
+    }
     assert.deepStrictEqual(errors, [], "網頁有 JavaScript 錯誤");
     console.log("全部通過");
   } finally {

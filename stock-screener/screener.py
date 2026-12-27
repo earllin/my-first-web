@@ -22,7 +22,7 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -88,6 +88,16 @@ def num(s):
         return None
 
 
+def wan(value):
+    """元換算成萬元並四捨五入。HTML 版以萬元儲存,兩版用同一單位判斷才會一致。"""
+    return math.floor(value / 1e4 + 0.5)
+
+
+def above(a, b):
+    """a 明確大於 b。留一點容差,避免兩種語言的加總誤差讓相等的均線被判成大於。"""
+    return a > b + 1e-9
+
+
 def is_common_stock(code):
     return bool(re.fullmatch(r"[1-9]\d{3}", code))
 
@@ -149,7 +159,7 @@ def parse_tdcc_csv(text):
     next(rows, None)
     day, acc = None, {}
     for r in rows:
-        if len(r) < 6 or not is_common_stock(r[1].strip()):
+        if len(r) < 6 or not is_common_stock(r[1].strip()) or not re.fullmatch(r"\d{8}", r[0].strip()):
             continue
         day = r[0].strip()
         level, pct = int(r[2]), num(r[5]) or 0
@@ -316,14 +326,15 @@ def update_prices(db, client, today, need, log=print):
         day -= timedelta(days=1)
 
 
-def update_chips(db, client, codes, log=print):
-    """更新集保資料,回傳要比較的週別(由舊到新)。"""
+def update_chips(db, client, codes, last_day, log=print):
+    """更新集保資料,回傳要比較的週別(由舊到新)。不採用晚於股價日期 last_day 的週別。"""
     day, snap = parse_tdcc_csv(client.get("https://opendata.tdcc.com.tw/getOD.ashx?id=1-5"))
     db.executemany("insert or replace into chips values(?,?,?,?)",
                    [(day, c, *v) for c, v in snap.items()])
     db.commit()
     query = TdccQuery(client)
-    weeks = query.dates[-(CHIP_WEEKS + 1):]
+    # 查詢頁的清單可能比開放資料晚更新,兩邊合併才不會漏掉最新一週
+    weeks = latest_weeks({*query.dates, day}, last_day, CHIP_WEEKS)
     for i, code in enumerate(codes, 1):
         have = {r[0] for r in db.execute("select day from chips where code=?", (code,))}
         missing = [w for w in weeks if w not in have]
@@ -339,10 +350,66 @@ def update_chips(db, client, codes, log=print):
 
 # ---------- 規則 ----------
 def index_history(db):
-    """大盤每日收盤(由舊到新)。"""
+    """大盤每日收盤(由舊到新)。不超過個股股價的最後一天,否則大盤與個股會是不同天。"""
     rows = dict(db.execute("select day, c from hist"))
-    rows.update(db.execute("select day, idx from days where idx is not null").fetchall())
+    prices = dict(db.execute("select day, idx from days where idx is not null").fetchall())
+    if prices:
+        rows = {d: c for d, c in rows.items() if d <= max(prices)}
+    rows.update(prices)
     return sorted(rows.items())
+
+
+def monday(day):
+    """該日所屬那一週的星期一。接受 20260618 或 2026-06-18。"""
+    d = datetime.strptime(day.replace("-", ""), "%Y%m%d").date()
+    return d - timedelta(days=d.weekday())
+
+
+def closed_days(days):
+    """交易日清單涵蓋的範圍內,沒有交易的平日。"""
+    have, out = set(days), set()
+    if have:
+        d, last = date.fromisoformat(min(have)), date.fromisoformat(max(have))
+        while d <= last:
+            if d.weekday() < 5 and d.isoformat() not in have:
+                out.add(d.isoformat())
+            d += timedelta(days=1)
+    return out
+
+
+def shut_weeks(days):
+    """回傳函式:以星期一查詢那一週是否確定整週休市。不在交易日清單範圍內的,一律當成不確定。"""
+    off = closed_days(days)
+    return lambda m: all((m + timedelta(days=i)).isoformat() in off for i in range(5))
+
+
+def weeks_problem(weeks, last_day, shut):
+    """集保週別能不能用來判斷連續下降。可以回傳空字串,否則回傳 future、gap 或 stale。
+
+    相鄰兩份資料之間、最新一份與股價日期之間,都不可以有開過市卻沒有資料的一週。
+    農曆年等整週休市不算缺。last_day 為 None 時只檢查是否連續。
+    """
+    m = [monday(w) for w in weeks]
+
+    def skipped(a, b):
+        return any(not shut(a + timedelta(days=7 * k)) for k in range(1, (b - a).days // 7))
+
+    if last_day is not None and weeks and max(weeks) > last_day.replace("-", ""):
+        return "future"
+    if any(b <= a or skipped(a, b) for a, b in zip(m, m[1:])):
+        return "gap"
+    return "stale" if last_day is not None and m and skipped(m[-1], monday(last_day)) else ""
+
+
+def latest_weeks(weeks, last_day, k):
+    """不晚於股價日期的最近 k + 1 週,由舊到新。"""
+    return [w for w in sorted(set(weeks)) if w <= last_day.replace("-", "")][-(k + 1):]
+
+
+PROBLEMS = {"short": "集保資料週數不足,無法判斷籌碼。",
+            "future": "集保資料晚於股價日期,不可使用。請先更新股價。",
+            "gap": "集保資料中間有缺週,不能判斷連續下降。請補齊缺的那一週。",
+            "stale": "集保資料已過期,缺最近一週。更新前不提供籌碼候選。"}
 
 
 def market_state(db):
@@ -352,7 +419,7 @@ def market_state(db):
     avg = lambda n: sum(close[-n:]) / n if len(close) >= n else None
     ma, season = avg(MA_DAYS), avg(SEASON_DAYS)
     return {"day": rows[-1][0], "index": close[-1], "ma": ma, "season": season,
-            "bull": close[-1] > ma, "attack": season is not None and close[-1] > season}
+            "bull": ma is not None and above(close[-1], ma), "attack": season is not None and above(close[-1], season)}
 
 
 def price_stats(db, last_day, min_value):
@@ -368,28 +435,30 @@ def price_stats(db, last_day, min_value):
         if len(rows) < HIGH_DAYS + 1 or rows[-1][2] != last_day:
             continue
         close = [r[3] for r in rows]
-        values = [r[4] for r in rows[-20:] if r[4] is not None]     # Yahoo 補的日子沒有成交金額
-        value = sum(values) / len(values) if values else 0
+        traded = [None if r[4] is None else wan(r[4]) for r in rows[-21:]]      # Yahoo 補的日子沒有成交金額
+        values = [v for v in traded[-20:] if v is not None]
+        value = sum(values) / len(values) * 1e4 if values else 0
         if value < min_value:
             continue
         ma = sum(close[-MA_DAYS:]) / MA_DAYS
         prev_high = max(close[-HIGH_DAYS - 1:-1])
         # 台股單日漲跌幅上限 10%,超過代表除權息、減資或分割,均線會失真
         jump = any(abs(b / a - 1) > 0.105 for a, b in zip(close, close[1:]))
-        traded = [r[4] for r in rows[-21:]]
         ratio = None if None in traded or not sum(traded[:-1]) else traded[-1] / (sum(traded[:-1]) / 20)
         out[code] = {"code": code, "ratio": ratio, "name": rows[-1][1], "close": close[-1], "ma20": ma, "ma5": sum(close[-5:]) / 5,
                      "prev_high": prev_high, "value": value, "jump": jump,
-                     "breakout": close[-1] > ma and close[-1] > prev_high}
+                     "breakout": above(close[-1], ma) and above(close[-1], prev_high)}
     return out
 
 
 def crocodile(db, code, weeks):
-    """鱷魚口:散戶比例逐週下降,且大戶比例高於期初。資料不全回傳 None。"""
+    """鱷魚口:散戶比例逐週下降,且大戶比例高於期初。資料不全或中間缺週回傳 None。"""
     rows = dict((r[0], r[1:]) for r in db.execute(
         "select day, retail, big from chips where code=?", (code,)))
     if any(w not in rows for w in weeks):
         return None
+    if weeks_problem(weeks, None, lambda m: False) and weeks_problem(weeks, None, shut_weeks(d for d, _ in index_history(db))):
+        return None     # 先不看休市日,有疑問才讀交易日曆
     retail = [rows[w][0] for w in weeks]
     big = [rows[w][1] for w in weeks]
     return {"retail": retail[-1], "big": big[-1],
@@ -443,13 +512,16 @@ def momentum(db, stats):
         # 需要 61 天都有成交,而且沒有除權息、減資或分割造成的跳動
         if len(c) == len(days) and not any(abs(b / a - 1) > 0.105 for a, b in zip(c, c[1:])):
             avg = [sum(c[-n:]) / n for n in (5, 20, 60)]
-            rank.append((c[-1] / c[0] - 1, code, avg[0] > avg[1] > avg[2]))
+            rank.append((c[-1] / c[0] - 1, code, above(avg[0], avg[1]) and above(avg[1], avg[2])))
     rank.sort(key=lambda x: (-x[0], x[1]))
     return {code: (gain, k / len(rank), trend) for k, (gain, code, trend) in enumerate(rank)}
 
 
 def strong(db, stats, market, capital, risk):
-    """爛盤強勢股(試驗):60 日漲幅前 5% 且今天突破,只用平常 1/4 的規模。資料不足回傳 None。"""
+    """爛盤強勢股(試驗):60 日漲幅前 5% 且今天突破,只用平常 1/4 的規模。資料不足回傳 None。
+
+    大盤不足 60 天時不知道是不是爛盤,不給股數。
+    """
     rank = momentum(db, stats)
     if rank is None:
         return None
@@ -457,8 +529,11 @@ def strong(db, stats, market, capital, risk):
     for code, (gain, k, _) in rank.items():
         if k < STRONG_TOP and stats[code]["breakout"]:
             r = {**stats[code], **trade_prices(stats[code]), "gain": gain}
-            r["shares"], r["first"] = (0, 0) if market["attack"] else position(
+            unknown = market.get("season") is None
+            r["shares"], r["first"] = (0, 0) if market["attack"] or unknown else position(
                 r["buy_high"], r["stop"], capital * TRIAL, risk)
+            if unknown:
+                r["action"] = "防守,只觀察"
             out.append(r)
     return out
 
@@ -491,10 +566,17 @@ def size(r, market, capital, risk):
             r["action"] = "防守,只觀察"
 
 
+def chips_problem(db, weeks, last_day):
+    """weeks_problem 加上資料庫裡的交易日曆。少於 2 週無從比較,視為不足。"""
+    return weeks_problem(weeks, last_day, shut_weeks(d for d, _ in index_history(db))) if len(weeks) > 1 else "short"
+
+
 def screen(db, stats, weeks, market, capital, risk):
+    """回傳 (候選, 觀察, 籌碼無法判斷的突破股)。籌碼缺週、過期或晚於股價時,沒有候選也沒有觀察。"""
     picks, watch, unknown = [], [], []
+    bad = chips_problem(db, weeks, market["day"])
     for code, s in stats.items():
-        c = crocodile(db, code, weeks)
+        c = None if bad else crocodile(db, code, weeks)
         if c is None:
             if s["breakout"]:
                 unknown.append(code)
@@ -542,7 +624,7 @@ def market_text(m):
     return "進攻(大盤在季線與月線上)" if m["bull"] else "進攻但減半(大盤在季線上、月線下)"
 
 
-def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n):
+def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n, problem=""):
     outdir.mkdir(exist_ok=True)
     base = outdir / f"picks-{market['day']}"
     heads = [c[0] for c in COLUMNS]
@@ -562,7 +644,7 @@ def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n):
 
     state = market_text(market)
     title = "候選:籌碼與突破都符合" if market["attack"] else "防守中,只觀察不買:籌碼與突破都符合"
-    note = (f"<p>有 {len(unknown)} 檔突破但集保資料不全,未判斷:{'、'.join(unknown)}</p>"
+    note = (f"<p>有 {len(unknown)} 檔突破但集保資料無法使用,未判斷:{'、'.join(unknown)}</p>"
             if unknown else "")
     Path(f"{base}.html").write_text(f"""<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>挑股結果 {market['day']}</title>
@@ -571,8 +653,9 @@ def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n):
 th,td{{padding:6px 10px;border-bottom:1px solid #ccc;text-align:right}}
 th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
 <h1>挑股結果 {market['day']}</h1>
-<p>加權指數 {market['index']:,.2f},月線 {market['ma']:,.2f},季線 {format(market['season'] or 0, ",.2f")}:<b>{state}</b>。
-流動性達標 {stats_n} 檔。籌碼期間 {weeks[0]} 至 {weeks[-1]}。</p>
+<p>加權指數 {market['index']:,.2f},月線 {format(market['ma'] or 0, ",.2f")},季線 {format(market['season'] or 0, ",.2f")}:<b>{state}</b>。
+流動性達標 {stats_n} 檔。籌碼期間 {weeks[0] if weeks else "無"} 至 {weeks[-1] if weeks else "無"}。</p>
+{f"<p><b>{PROBLEMS[problem]}</b></p>" if problem else ""}
 <h2>{title}({len(picks)})</h2>{table(picks, True)}{note}
 <h2>觀察:籌碼符合、尚未突破({len(watch)})</h2>
 <p>只涵蓋已有 {len(weeks)} 週集保資料的股票;每週執行一次,累積 {len(weeks)} 週後涵蓋全市場。</p>
@@ -605,12 +688,16 @@ def run(a, log=print):
         stats = price_stats(db, market["day"], a.min_value)
         breakout = sorted(c for c, s in stats.items() if s["breakout"])
         log(f"2/3 更新集保籌碼(突破 {len(breakout)} 檔)")
-        weeks = update_chips(db, client, breakout, log)
+        weeks = update_chips(db, client, breakout, market["day"], log)
         log("3/3 篩選")
-        if a.fast:
-            weeks = weeks[-(FAST_WEEKS + 1):]
+        need = (FAST_WEEKS if a.fast else CHIP_WEEKS) + 1
+        weeks = weeks[-need:]
+        problem = "short" if len(weeks) < need else chips_problem(db, weeks, market["day"])
+        if problem:
+            log(f"注意:{PROBLEMS[problem]}")
+            weeks = [] if problem == "short" else weeks
         picks, watch, unknown = screen(db, stats, weeks, market, a.capital, a.risk)
-        base = write_reports(a.out, market, weeks, picks, watch, unknown, len(stats))
+        base = write_reports(a.out, market, weeks, picks, watch, unknown, len(stats), problem)
     finally:
         db.close()
     log(f"{market['day']} {market_text(market)}")

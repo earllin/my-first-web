@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""把快取資料內建進單一 HTML 檔:python build_html.py。加 --publish 會同時更新公開網頁 docs/index.html。"""
+"""把快取資料內建進單一 HTML 檔:python build_html.py。加 --publish 會同時更新公開網頁 docs/index.html。
+
+只改了模板時用 --repack:沿用 docs/index.html 內建的資料,不連網。"""
 import json
+import re
 import shutil
 import sqlite3
 import sys
@@ -20,17 +23,23 @@ def build(db, twse_codes, out, drop_days=0):
         if day in pos:
             r = q.setdefault(code, [name, "T" if code in twse_codes else "O",
                                     [None] * len(days), [None] * len(days)])
-            r[2][pos[day]], r[3][pos[day]] = close, None if value is None else round(value / 1e4)
-    weeks = [r[0] for r in db.execute("select distinct day from chips order by day desc limit 4")][::-1]
+            r[2][pos[day]], r[3][pos[day]] = close, None if value is None else s.wan(value)
+    weeks = [r[0] for r in db.execute(
+        "select distinct day from chips where day<=? order by day desc limit 4", (days[-1][0].replace("-", ""),))][::-1]
     chips = {w: {c: [round(r, 2), round(b, 2)] for c, r, b in db.execute(
         "select code, retail, big from chips where day=?", (w,)) if c in q} for w in weeks}
     if drop_days:
         days = days[:-drop_days]
         for r in q.values():
             r[2], r[3] = r[2][:-drop_days], r[3][:-drop_days]
+    hist = [x for x in s.index_history(db) if x[0] <= days[-1][0]][-140:]
     data = {"days": [d for d, _ in days], "idx": [i for _, i in days], "otcDay": days[-1][0],
-            "hist": [x for x in s.index_history(db) if x[0] <= days[-1][0]][-140:],
-            "q": q, "chips": chips}
+            "hist": hist, "off": sorted(s.closed_days(d for d, _ in hist)), "q": q, "chips": chips}
+    render(data, out)
+
+
+def render(data, out):
+    """把資料放進模板。"""
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     page = (s.HERE / "standalone_template.html").read_text(encoding="utf-8")
     for mark, name, empty in (("__GOOAYE__", "gooaye.json", '{"posts":[],"episodes":[]}'), ("__LAB__", "experiments.json", '{"items":[]}'),
@@ -38,6 +47,15 @@ def build(db, twse_codes, out, drop_days=0):
         f = DOCS / name
         page = page.replace(mark, (f.read_text(encoding="utf-8") if f.exists() else empty).replace("<", "\\u003c"))
     out.write_text(page.replace("__DATA__", text), encoding="utf-8")
+
+
+def repack():
+    """只改了模板時用:沿用 docs/index.html 內建的資料重新產生,不需要快取也不連網。"""
+    page = DOCS / "index.html"
+    data = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>',
+                                page.read_text(encoding="utf-8"), re.S)[1])
+    data["off"] = sorted(s.closed_days(d for d, _ in data["hist"]))
+    render(data, page)
 
 
 def with_history(path):
@@ -59,6 +77,10 @@ def with_history(path):
 
 
 if __name__ == "__main__":
+    if "--repack" in sys.argv:
+        repack()
+        print("已用原有資料更新 docs/index.html")
+        sys.exit()
     db = with_history(s.HERE / "cache.sqlite")
     last = s.market_state(db)["day"]
     codes = {x[0] for x in s.fetch_twse(s.Client(1), date.fromisoformat(last))[1]}

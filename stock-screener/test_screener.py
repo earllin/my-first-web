@@ -17,7 +17,7 @@ import backtest as b
 import gooaye as g
 import screener as s
 
-WEEKS = ["20261127", "20261204", "20261211", "20261218"]
+WEEKS = ["20251226", "20260102", "20260109", "20260116"]     # 都在股價日期 2026-01-21 之前
 BULL = {"bull": True, "attack": True, "season": 1, "day": "2026-01-21", "index": 1, "ma": 1}
 
 
@@ -88,7 +88,7 @@ class Rules(unittest.TestCase):
         self.assertTrue(s.crocodile(self.db, "1", WEEKS[-3:])["ok"])
         for k in range(20):     # 1000 漲最多;1001 次之但沒突破前 5%
             self.prices(str(1000 + k), [100 * (1 + (20 - k) / 2000) ** i for i in range(61)])
-        last, bear = "2026-03-02", {"attack": False, "bull": False}
+        last, bear = "2026-03-02", {"attack": False, "bull": False, "season": 1}
         st = s.price_stats(self.db, last, 0)
         r = s.strong(self.db, st, bear, 1e6, .01)
         self.assertEqual([x["code"] for x in r], ["1000"])

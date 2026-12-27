@@ -1,8 +1,9 @@
 # 專案說明
 
 - `stock-screener/`:台股挑股程式。Python 版只用標準函式庫;HTML 版是單一檔案。說明見該目錄的 `README.md`。
-- `docs/index.html`:公開的 GitHub Pages 網頁,由 `python build_html.py --publish` 產生,不要手改。內容任何人都看得到,不可放入持股或個人資料。
+- `docs/index.html`:公開的 GitHub Pages 網頁,由 `python build_html.py --publish` 產生(只改模板時用 `--repack`),不要手改。內容任何人都看得到,不可放入持股或個人資料。
 - `docs/gooaye.json`:股癌追蹤資料,由 `python gooaye.py` 產生。`docs/experiments.json`:方法實驗結果,手動維護。`docs/etf.json`:常見 ETF 的公開行情,由 `python etf.py` 產生,不可只列使用者持有的 ETF。網站會直接讀取這三個檔案。
+- `CODEX_REVIEW.md`:與 Codex 交叉審查的紀錄。每次修改都要補上修改、測試結果、未解決問題與待驗證假設。
 - `market-notes/`:產業研究紀錄。
 
 ## 規則

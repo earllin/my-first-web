@@ -10,11 +10,13 @@ description: 驗證 stock-screener 挑股程式。修改 stock-screener/ 內的�
 ## 1. 每次都跑(不連網,約 10 秒)
 
 ```bash
-python3 -m unittest -q test_screener
+python3 -m unittest -q test_screener test_boundaries
 node test_browser.js
 ```
 
 Windows 用 `python`。`test_browser.js` 需要 playwright;沒有就 `npm install playwright` 並 `npx playwright install chromium`,不要把 `node_modules` 提交進去。
+
+`test_boundaries.py` 與瀏覽器測試的 `boundaries` 檢查缺週、過期、未來籌碼、大盤不足 60 天,並用隨機資料比對兩版。
 
 瀏覽器測試會比對 HTML 版與 Python 版的每一檔價格、股數與狀態,並操作更新、匯入、斷線、持股追蹤、重新整理與手機寬度。規則同時寫在 `screener.py` 與 `standalone_template.html`,改一邊就要改另一邊。
 
