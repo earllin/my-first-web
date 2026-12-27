@@ -118,6 +118,8 @@ python screener.py --serve --capital 1000000
 
 重現:`python backtest.py yahoo --market T`、`chips --market T`(上櫃改 `O`),再執行 `report`。
 
+第二階段研究(相對強勢、族群、避險、鱷魚口變化型)的重現指令寫在 `research.py` 開頭,結果見 `../CODEX_REVIEW.md`。全部未通過,沒有加入選股規則。
+
 ## 限制
 
 - 回測**沒有證明規則能賺錢**(見下),不構成投資建議。
