@@ -3,6 +3,9 @@
 
   python research.py price            價格類規則(需 long.sqlite 與 long2.sqlite,由 experiments.py long-data 產生)
   python research.py chips            籌碼類規則(另需 long.sqlite 內的集保歷史)
+  python research.py sectors          下載證交所、櫃買中心的公開產業別,存成 sectors.json
+  python research.py pyramid-data 40  從神秘金字塔慢速補 2023-09 起的大戶歷史(最多 40 分鐘,只存本機)
+  python research.py pyramid          用上面的歷史做較長期的代用檢驗
   python research.py hedge            弱勢盤交易加 00632R 半額、等額避險(會向 Yahoo 下載 00632R)
 
 條件與參數在看到結果前就寫死並提交,只跑一次,不調整。通過門檻(PASS)也先定好:
@@ -11,8 +14,11 @@
 """
 import json
 import random
+import re
+import sqlite3
 import statistics as st
 import sys
+import time
 from bisect import bisect_left
 
 import backtest as b
@@ -275,6 +281,99 @@ def chips():
         b.difference("  相對強勢股中,符合減不符合", yes, no)
 
 
+# ---------- 較長的籌碼歷史(代用) ----------
+def sectors():
+    client = s.Client(3)
+    get = lambda url, code, kind: {r[code].strip(): r[kind].strip() for r in client.json(url)}
+    out = {**get("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O", "SecuritiesCompanyCode", "SecuritiesIndustryCode"),
+           **get("https://openapi.twse.com.tw/v1/opendata/t187ap03_L", "公司代號", "產業別")}
+    SECTORS.write_text(json.dumps({"source": "證交所、櫃買中心開放資料,產業別為官方代碼(目前分類,非歷史分類)", "code": dict(sorted(out.items()))},
+                                  ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    print(len(out), "檔,", len(set(out.values())), "類")
+
+
+def parse_pyramid(page):
+    """回傳 {日期: (400 張以上持股 %, 總股東人數)}。"""
+    text = re.sub(r"<[^>]*>|&nbsp;|\s", " ", page)
+    row = r"(20\d{6}) +([\d,]+) +([\d,]+) +([\d.,]+) +([\d,]+) +([\d.]+) "     # 日期、總張數、總人數、平均、大戶張數、大戶 %
+    return {d: (float(p), int(n.replace(",", ""))) for d, _, n, _, _, p in re.findall(row, text)}
+
+
+def pyramid_db():
+    db = sqlite3.connect(s.HERE / "long-pyramid.sqlite", timeout=60)
+    db.executescript("create table if not exists big(code text, day text, pct real, people real, primary key(code, day));"
+                     "create table if not exists done(ord int, code text primary key);")
+    return db
+
+
+def pyramid_data():
+    m, _, _ = load()
+    db, client, until = pyramid_db(), s.Client(3), time.time() + float(sys.argv[2]) * 60
+    start = bisect_left(m.days, "2023-10-15")
+    codes = sorted(c for c, x in m.X.items() if any(b.signal(x, i) for i in range(start, m.n)))
+    random.Random(b.SEED).shuffle(codes)
+    done, fail = {r[0] for r in db.execute("select code from done")}, 0
+    print("曾突破", len(codes), "檔", flush=True)
+    for k, c in enumerate(codes):
+        if c in done:
+            continue
+        if time.time() > until or fail >= 3:
+            break
+        try:
+            rows = parse_pyramid(client.get(f"https://norway.twsthr.info/StockHolders.aspx?stock={c}"))
+        except s.DataError as x:
+            print(x, flush=True)
+            fail += 1
+            continue
+        fail = 0 if rows else fail + 1
+        db.executemany("insert or replace into big values(?,?,?,?)", [(c, d, *v) for d, v in rows.items()])
+        db.execute("insert into done values(?,?)", (k, c))
+        db.commit()
+
+
+def pyramid():
+    """代用條件:400 張以上大戶持股上升,且總股東人數下降。與正式鱷魚口的散戶、大戶定義不同,只能當旁證。"""
+    m, batch, _ = load()
+    db = pyramid_db()
+    C = {}
+    for c, d, p, n in db.execute("select * from big"):
+        C.setdefault(c, {})[d] = (n, p)
+    seen = {}
+    for v in C.values():
+        for d in v:
+            seen[d] = seen.get(d, 0) + 1
+    weeks, last = [], None
+    for d in sorted(d for d, k in seen.items() if k >= len(C) / 2):         # 每週留最後一份
+        if last and s.monday(d) == s.monday(last):
+            weeks.pop()
+        weeks.append(d)
+        last = d
+    codes = [r[0] for r in db.execute("select code from done order by ord") if r[0] in C]
+    start, shut = b.first_day(m.days, weeks), s.shut_weeks(m.days)
+
+    def view(c, i, k):
+        j = bisect_left(weeks, m.days[i].replace("-", ""))
+        w = weeks[max(0, j - k - 1):j]
+        if len(w) <= k or s.weeks_problem(w, m.days[i], shut):
+            return None
+        v = [C[c].get(x) for x in w]
+        return None if None in v else v
+
+    down = lambda v: all(z[0] < a[0] for a, z in zip(v, v[1:])) and v[-1][1] > v[0][1] + 1e-9
+    net = lambda v: v[-1][0] < v[0][0] and v[-1][1] > v[0][1] + 1e-9
+    go = lambda f: [(*t, c) for c in codes for t in b.walk(m.X[c], m.n, start, lambda i: view(c, i, 3) is not None and f(c, i))]
+    print(f"\n代用籌碼:{m.days[start]} 至 {m.days[-1]},隨機 {len(codes)} 檔,{len(weeks)} 週")
+    slices("突破(對照)", go(lambda c, i: True), m, start, batch)
+    slices("突破+相對強勢,不看籌碼", go(lambda c, i: strong(m, c, i)), m, start, batch)
+    for name, k, f in (("連 3 週", 3, down), ("連 2 週", 2, down), ("1 週", 1, down), ("近 3 週淨變化", 3, net)):
+        yes, no = (go(lambda c, i: f(view(c, i, k)) is want) for want in (True, False))
+        slices("代用鱷魚口 " + name, yes, m, start, batch)
+        b.difference("  符合減不符合", yes, no)
+        yes, no = (go(lambda c, i: strong(m, c, i) and f(view(c, i, k)) is want) for want in (True, False))
+        show("  再加相對強勢", measure(yes, m, start, batch))
+        b.difference("  相對強勢股中,符合減不符合", yes, no)
+
+
 def hedge():
     """弱勢盤(季線下)交易,同時買 00632R。報酬以股票加避險的總投入金額計算。"""
     m, batch, _ = load()
@@ -291,4 +390,4 @@ def hedge():
 
 
 if __name__ == "__main__":
-    {"price": price, "chips": chips, "hedge": hedge}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()
+    {"price": price, "chips": chips, "hedge": hedge, "sectors": sectors, "pyramid-data": pyramid_data, "pyramid": pyramid}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()

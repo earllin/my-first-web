@@ -58,6 +58,11 @@ class Research(unittest.TestCase):
         self.assertAlmostEqual(r.account(ts, m, 252, 1)[-1], 1.10)
         self.assertAlmostEqual(r.account(ts[:1], m, 252, 1)[-1], 1.02)
 
+    def test_parse_pyramid(self):
+        cell = lambda *v: "<tr>" + "".join(f"<td>&nbsp;{x}&nbsp;" for x in v) + "</tr>"
+        page = cell("20230915", "25,932,071", "1,260,736", "20.57", "23,165,349", "89.33", "2,502", "558.00") + cell("20230922", "-", "", "")
+        self.assertEqual(r.parse_pyramid(page), {"20230915": (89.33, 1260736)})
+
     def test_verdict_needs_every_gate(self):
         good = {"n": 200, "ci": (.001, .02), "ex5": .001, "half": [.01, .01], "batch": [.01, .01]}
         self.assertEqual(r.verdict(good), "通過")
