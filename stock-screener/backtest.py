@@ -207,7 +207,7 @@ def trade(x, i, prev):
 def chip_ok(get, weeks, day, shut=lambda m: False):
     """只用訊號日之前的集保週資料,由新到舊檢查以減少查詢。資料不足、缺週或過期回傳 None。
 
-    shut 由 s.shut_weeks(交易日) 產生,用來分辨整週休市與缺資料。
+    shut 由 s.shut_weeks(交易日) 產生,依官方日曆分辨整週休市與缺資料。
     """
     k = bisect_left(weeks, day.replace("-", ""))
     if k < 4:

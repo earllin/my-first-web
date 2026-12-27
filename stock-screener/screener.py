@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+HOLIDAYS = HERE / "holidays.json"
 HIGH_DAYS = 20      # 收盤需高於前 N 日最高收盤
 MA_DAYS = 20        # 月線
 SEASON_DAYS = 60    # 季線:大盤在季線下只觀察、不買
@@ -365,22 +366,33 @@ def monday(day):
     return d - timedelta(days=d.weekday())
 
 
-def closed_days(days):
-    """交易日清單涵蓋的範圍內,沒有交易的平日。"""
-    have, out = set(days), set()
-    if have:
-        d, last = date.fromisoformat(min(have)), date.fromisoformat(max(have))
-        while d <= last:
-            if d.weekday() < 5 and d.isoformat() not in have:
-                out.add(d.isoformat())
-            d += timedelta(days=1)
-    return out
+def official_closed():
+    """證交所公布的休市平日(holidays.json,由 holidays.py 更新)。讀不到時回傳空集合,所有跳週都視為無法確認。"""
+    try:
+        return {d for v in json.loads(HOLIDAYS.read_text(encoding="utf-8"))["years"].values() for d in v}
+    except (OSError, ValueError, KeyError):
+        return set()
 
 
-def shut_weeks(days):
-    """回傳函式:以星期一查詢那一週是否確定整週休市。不在交易日清單範圍內的,一律當成不確定。"""
-    off = closed_days(days)
+def shut_weeks(days=()):
+    """回傳函式:以星期一查詢那一週是否確定整週休市。
+
+    只認官方日曆。資料庫沒有行情不算證據,那可能是資料遺失。days 為有行情的日子,
+    與官方日曆矛盾時以有開市為準。
+    """
+    off = official_closed() - set(days)
     return lambda m: all((m + timedelta(days=i)).isoformat() in off for i in range(5))
+
+
+def skipped(a, b, shut):
+    """星期一 a 與 b 之間,有沒有一週不確定是休市。"""
+    return any(not shut(a + timedelta(days=7 * k)) for k in range(1, (b - a).days // 7))
+
+
+def lost_week(days, shut):
+    """行情日期之間是否少了一整週。"""
+    m = sorted({monday(d) for d in days})
+    return any(skipped(a, b, shut) for a, b in zip(m, m[1:]))
 
 
 def weeks_problem(weeks, last_day, shut):
@@ -390,15 +402,11 @@ def weeks_problem(weeks, last_day, shut):
     農曆年等整週休市不算缺。last_day 為 None 時只檢查是否連續。
     """
     m = [monday(w) for w in weeks]
-
-    def skipped(a, b):
-        return any(not shut(a + timedelta(days=7 * k)) for k in range(1, (b - a).days // 7))
-
     if last_day is not None and weeks and max(weeks) > last_day.replace("-", ""):
         return "future"
-    if any(b <= a or skipped(a, b) for a, b in zip(m, m[1:])):
+    if any(b <= a or skipped(a, b, shut) for a, b in zip(m, m[1:])):
         return "gap"
-    return "stale" if last_day is not None and m and skipped(m[-1], monday(last_day)) else ""
+    return "stale" if last_day is not None and m and skipped(m[-1], monday(last_day), shut) else ""
 
 
 def latest_weeks(weeks, last_day, k):
@@ -413,11 +421,15 @@ PROBLEMS = {"short": "集保資料週數不足,無法判斷籌碼。",
 
 
 def market_state(db):
-    """季線之上才進攻;季線之下只觀察。資料不足 60 天時視為防守。"""
+    """季線之上才進攻;季線之下只觀察。資料不足 60 天,或中間少一整週行情時,視為防守。"""
     rows = index_history(db)
     close = [c for _, c in rows]
     avg = lambda n: sum(close[-n:]) / n if len(close) >= n else None
     ma, season = avg(MA_DAYS), avg(SEASON_DAYS)
+    stock_days = [r[0] for r in db.execute("select day from days where idx is not null order by day desc limit ?", (STRONG_DAYS + 1,))]
+    shut = shut_weeks(d for d, _ in rows)
+    if lost_week([d for d, _ in rows[-SEASON_DAYS:]], shut) or lost_week(stock_days, shut):
+        season = None       # 均線與前高都算不準
     return {"day": rows[-1][0], "index": close[-1], "ma": ma, "season": season,
             "bull": ma is not None and above(close[-1], ma), "attack": season is not None and above(close[-1], season)}
 
@@ -618,7 +630,7 @@ def cells(r, is_pick):
 
 def market_text(m):
     if m["season"] is None:
-        return "大盤資料不足 60 天,無法判斷季線,先防守"
+        return "大盤資料不足 60 天或中間少一整週,無法判斷季線,先防守"
     if not m["attack"]:
         return "防守(大盤在季線下,空手等,不給買進股數)"
     return "進攻(大盤在季線與月線上)" if m["bull"] else "進攻但減半(大盤在季線上、月線下)"

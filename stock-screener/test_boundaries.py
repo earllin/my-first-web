@@ -1,6 +1,7 @@
 """資料邊界測試:缺週、過期、未來籌碼、大盤不足 60 天。不連網。HTML 版的相同情境在 test_browser.js。"""
 import unittest
 from datetime import date, timedelta
+from unittest import mock
 
 import backtest as b
 import screener as s
@@ -62,9 +63,42 @@ class Boundaries(unittest.TestCase):
         db = self.make(weeks, last="2026-03-10", holidays=off[1:])      # 那週只要有一天開市,就是缺資料
         self.assertEqual(self.codes(db, weeks, market), [[], [], ["1111"]])
 
+    def test_lost_week_is_not_a_holiday(self):
+        """行情與集保同時少一整週:官方日曆沒有休市,就是資料遺失。"""
+        weeks, lost = ["20260515", "20260522", "20260605", "20260612"], [f"2026-05-{d}" for d in range(25, 30)]
+        db = self.make(weeks, holidays=lost)
+        self.assertEqual(self.codes(db, weeks), [[], [], ["1111"]])
+        m = s.market_state(db)      # 大盤也少一週,均線不可信:所有新倉歸零
+        self.assertEqual((m["season"], m["attack"]), (None, False))
+        for method in ("breakout", "volume", "trend", "strong"):
+            for r in sum(s.screen_by(db, s.price_stats(db, DAY, 0), method, m, 1e6, .01), []):
+                self.assertEqual((r["shares"], r["first"]), (0, 0))
+        self.assertIsNone(b.chip_ok(dict(zip(weeks, zip(RETAIL, BIG))).get, weeks, DAY, s.shut_weeks(trading_days(70, DAY, lost))))
+
+    def test_lunar_new_year_keeps_market_open(self):
+        off = [f"2026-02-{d}" for d in (12, 13, 16, 17, 18, 19, 20, 27)]
+        self.assertTrue(s.market_state(self.make(last="2026-03-10", holidays=off))["attack"])
+
     def test_two_dates_in_one_week_are_not_two_weeks(self):
         weeks = ["20260529", "20260605", "20260611", "20260612"]
         self.assertEqual(self.codes(self.make(weeks), weeks), [[], [], ["1111"]])
+
+    def test_official_calendar(self):
+        import holidays
+        rows = [["2026-02-11", "農曆春節前最後交易日", ""], ["2026-02-12", "市場無交易,僅辦理結算交割作業", ""], ["2026-02-15", "農曆除夕及春節", ""],
+                ["2026-02-23", "農曆春節後開始交易日", ""]] + [[f"2026-03-{d:02}", "假", ""] for d in range(2, 14)]
+        d = {"stat": "ok", "queryYear": 2026, "fields": ["日期", "名稱", "說明"], "data": rows}
+        out = holidays.parse(d, 2026)
+        self.assertEqual((out[0], len(out)), ("2026-02-12", 11))       # 開始與最後交易日、週末都不算
+        for bad in ({**d, "stat": "x"}, {**d, "queryYear": 2025}, {**d, "data": rows[:2]}):
+            with self.assertRaises(s.DataError):
+                holidays.parse(bad, 2026)
+        off = s.official_closed()
+        self.assertTrue({"2026-02-16", "2026-02-20", "2026-12-25"} <= off and not {"2026-02-11", "2026-02-23"} & off)
+        with mock.patch.object(s, "HOLIDAYS", s.HERE / "不存在.json"):       # 沒有日曆就無法確認,一律當成缺資料
+            self.assertFalse(s.shut_weeks()(date(2026, 2, 16)))
+        self.assertTrue(s.shut_weeks()(date(2026, 2, 16)))
+        self.assertFalse(s.shut_weeks(["2026-02-18"])(date(2026, 2, 16)))    # 有行情就不是休市
 
     # 2. 過期
     def test_stale_chips(self):

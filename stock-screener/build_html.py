@@ -33,9 +33,16 @@ def build(db, twse_codes, out, drop_days=0):
         for r in q.values():
             r[2], r[3] = r[2][:-drop_days], r[3][:-drop_days]
     hist = [x for x in s.index_history(db) if x[0] <= days[-1][0]][-140:]
-    data = {"days": [d for d, _ in days], "idx": [i for _, i in days], "otcDay": days[-1][0],
-            "hist": hist, "off": sorted(s.closed_days(d for d, _ in hist)), "q": q, "chips": chips}
+    data = {"days": [d for d, _ in days], "idx": [i for _, i in days], "otcDay": otc_day([d for d, _ in days], q),
+            "hist": hist, "off": sorted(s.official_closed()), "q": q, "chips": chips}
     render(data, out)
+
+
+def otc_day(days, q):
+    """上櫃股價連續到哪一天。與網頁 putDay 的算法相同。"""
+    otc = [r[2] for r in q.values() if r[1] == "O"]
+    gap = next((i for i in range(len(days)) if otc and all(c[i] is None for c in otc)), None)
+    return days[-1] if gap is None else days[max(gap - 1, 0)]
 
 
 def render(data, out):
@@ -54,7 +61,7 @@ def repack():
     page = DOCS / "index.html"
     data = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>',
                                 page.read_text(encoding="utf-8"), re.S)[1])
-    data["off"] = sorted(s.closed_days(d for d, _ in data["hist"]))
+    data["off"] = sorted(s.official_closed())
     render(data, page)
 
 

@@ -20,17 +20,17 @@ INDEX = {   # 第 i 天(0~79)的加權指數
 }
 
 
-def weekdays(n):
-    out, d = [], LAST
+def weekdays(n, last=None, off=()):
+    out, d = [], last or LAST
     while len(out) < n:
-        if d.weekday() < 5:
+        if d.weekday() < 5 and d.isoformat() not in off:
             out.append(d.isoformat())
         d -= timedelta(days=1)
     return out[::-1]
 
 
-def make_db(index):
-    rnd, db, days = random.Random(7), s.open_db(":memory:"), weekdays(80)
+def make_db(index, last=None, off=(), weeks=WEEKS):
+    rnd, db, days = random.Random(7), s.open_db(":memory:"), weekdays(80, last, off)
     db.executemany("insert into hist values(?,?)", [(d, index(i)) for i, d in enumerate(days)])
     db.executemany("insert into days values(?,?)", [(d, index(i)) for i, d in enumerate(days)][-65:])
     for k in range(COUNT):
@@ -45,7 +45,7 @@ def make_db(index):
             db.execute("insert into quotes values(?,?,?,?,?)", (d, code, f"測試{k}", round(price, 2), volume))
         step = rnd.choice([-0.5, -0.5, 0.3])
         retail, big = rnd.uniform(20, 40), rnd.uniform(40, 55)
-        for i, w in enumerate(WEEKS):
+        for i, w in enumerate(weeks):
             late = 1 if k % 5 == 0 and i == 0 and step < 0 else 0     # 只有最近 2 週下降:快速版符合,標準版不符
             db.execute("insert into chips values(?,?,?,?)",
                        (w, code, round(retail + i * step - late, 2), round(big - i * step, 2)))
@@ -60,7 +60,7 @@ def boundary_dbs():
         db.execute("update chips set day=? where day=?", (new, old))
         return db
 
-    def holiday(db):        # 05-25 至 05-29 整週休市,籌碼也跟著沒有那一週
+    def lost(db):           # 05-25 至 05-29 有開市,但行情與籌碼都遺失
         for t in ("days", "hist", "quotes"):
             db.execute(f"delete from {t} where day between '2026-05-25' and '2026-05-29'")
         return chips(chips(db, "20260522", "20260515"), "20260529", "20260522")
@@ -76,7 +76,12 @@ def boundary_dbs():
         return db
     yield "gap", chips(make_db(up), "20260522", "20260515")
     yield "gap2", chips(chips(make_db(up), "20260522", "20260515"), "20260529", "20260522")
-    yield "holiday", holiday(make_db(up))
+    yield "lost", lost(make_db(up))
+    # 2026 年農曆年:02-12 至 02-20 休市,集保由 02-13 跳到 02-26。日期取自官方日曆
+    yield "holiday", make_db(up, date(2026, 3, 12), s.official_closed(), ["20260206", "20260213", "20260226", "20260306"])
+    late = make_db(up)      # 上櫃少最後一天
+    late.execute("delete from quotes where day=? and cast(code as int) % 4 = 0", (LAST.isoformat(),))
+    yield "late", late
     stale = make_db(up)
     for old, new in zip(WEEKS, ["20260515", *WEEKS]):
         chips(stale, old, new)
