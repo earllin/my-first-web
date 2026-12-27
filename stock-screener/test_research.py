@@ -63,6 +63,12 @@ class Research(unittest.TestCase):
         page = cell("20230915", "25,932,071", "1,260,736", "20.57", "23,165,349", "89.33", "2,502", "558.00") + cell("20230922", "-", "", "")
         self.assertEqual(r.parse_pyramid(page), {"20230915": (89.33, 1260736)})
 
+    def test_hedged_cost_is_not_charged_twice(self):
+        m = market(*fake(300, codes=1), 300)
+        q = r.measure([(259, 260, 265, .10, "", "1000"), (269, 270, 275, 0.0, "", "1000")], m, 252, cost=0, mark=False)
+        self.assertAlmostEqual((1 + q["year"]) ** (48 / 245), 1.02)
+        self.assertEqual(q["dd"], 0)
+
     def test_verdict_needs_every_gate(self):
         good = {"n": 200, "ci": (.001, .02), "ex5": .001, "half": [.01, .01], "batch": [.01, .01]}
         self.assertEqual(r.verdict(good), "通過")

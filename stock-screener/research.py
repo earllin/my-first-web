@@ -131,15 +131,16 @@ def trades(m, rule, codes=None, start=None):
 
 
 # ---------- 統計 ----------
-def account(ts, m, start, seed, slots=5):
-    """一個帳戶最多 5 檔、每檔兩成,同天訊號太多就隨機挑。資金不足就買不到。回傳每日淨值。"""
+def account(ts, m, start, seed, slots=5, cost=2 * SLIP, mark=True):
+    """一個帳戶最多 5 檔、每檔兩成,同天訊號太多就隨機挑。資金不足就買不到。回傳每日淨值。
+    mark=False:持有期間以成本計(避險組合沒有逐日市價),回撤只反映已實現損益。"""
     rnd, by = random.Random(seed), {}
     for t in ts:
         by.setdefault(t[1], []).append(t)
     cash, held, curve = 1.0, [], []
     for i in range(start, m.n):
         for h in [h for h in held if h[0][2] <= i]:
-            cash += h[1] * (1 + h[0][3] - 2 * SLIP)
+            cash += h[1] * (1 + h[0][3] - cost)
             held.remove(h)
         worth, new = cash + sum(h[2] for h in held), by.get(i, [])
         rnd.shuffle(new)
@@ -150,13 +151,13 @@ def account(ts, m, start, seed, slots=5):
                 held.append([t, put, put])
         for h in held:
             x = m.X[h[0][5]]
-            if x.c[i]:
+            if mark and x.c[i]:
                 h[2] = h[1] * x.c[i] / x.o[h[0][1]]
         curve.append(cash + sum(h[2] for h in held))
     return curve
 
 
-def measure(ts, m, start, batch=lambda c: 0, cost=2 * SLIP):
+def measure(ts, m, start, batch=lambda c: 0, cost=2 * SLIP, mark=True):
     """每筆已扣手續費與稅,這裡再扣滑價。信賴區間以進場月份為單位重抽。"""
     ts = sorted(ts, key=lambda t: (t[1], t[5]))
     r = [t[3] - cost for t in ts]
@@ -178,7 +179,7 @@ def measure(ts, m, start, batch=lambda c: 0, cost=2 * SLIP):
            "streak": worst, "excess": st.fmean(v - (m.tw[t[2] - 1] / m.tw[t[0]] - 1) for t, v in zip(ts, r)),
            "ex5": mean(sorted(r)[:-5]), "half": [mean([v for t, v in zip(ts, r) if (t[0] >= mid) == k]) for k in (False, True)],
            "batch": [mean([v for t, v in zip(ts, r) if batch(t[5]) == k]) for k in (0, 1)]}
-    sims = [e.stats(account(ts, m, start, k), (m.n - start) / 245) for k in range(10)]
+    sims = [e.stats(account(ts, m, start, k, cost=cost, mark=mark), (m.n - start) / 245) for k in range(10)]
     out["year"], out["dd"] = st.median(v[0] for v in sims), st.median(v[1] for v in sims)
     return out
 
@@ -386,7 +387,7 @@ def hedge():
         ts = [t for t in ts if not m.up(t[0]) and m.days[t[1]] in inv and m.days[t[2]] in inv]
         for h in (0, .5, 1):
             out = [(*t[:3], (t[3] - 2 * SLIP + h * (inv[m.days[t[2]]][0] / inv[m.days[t[1]]][0] - 1 - fee)) / (1 + h), *t[4:]) for t in ts]
-            show(f"{name},季線下,避險 {h:.0%}", measure(out, m, bisect_left(m.days, first), batch, 0))
+            show(f"{name},季線下,避險 {h:.0%}", measure(out, m, bisect_left(m.days, first), batch, 0, False))
 
 
 if __name__ == "__main__":
