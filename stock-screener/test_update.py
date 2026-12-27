@@ -25,7 +25,11 @@ class Update(unittest.TestCase):
         self.assertEqual(u.check(same, good, quotes(5000), OLD), [])
         self.assertEqual(u.check(new, good, quotes(5000), OLD), [])
         for day, a, b in ((same, None, []), (same, good, []), (same, (1, quotes(1101, 90)), quotes(5000)), (same, good, quotes(5000, p=11)), (new, good, quotes(5000, p=20))):
-            self.assertEqual(len(u.check(day, a, b, OLD)), 1)
+            self.assertEqual(len(u.check(day, a, b, OLD, {"2026-12-25"})), 1)
+
+    def test_old_page_does_not_fail(self):
+        """網頁停在較早的日子時,多日累積漲跌不能當成資料錯誤。"""
+        self.assertEqual(u.check(date(2027, 1, 15), (1, quotes(1101, p=13)), quotes(5000, p=13), OLD, {"2026-12-25"}), [])
 
     def test_run_logs_failure_and_stops_after_success(self):
         now = datetime(2026, 12, 24, 19, tzinfo=T8)

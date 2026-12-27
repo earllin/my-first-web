@@ -27,7 +27,15 @@ def expected_day(now, off):
     return d
 
 
-def check(day, twse, tpex, old):
+def before(day, off):
+    """前一個交易日。"""
+    d = day - timedelta(days=1)
+    while d.weekday() > 4 or d.isoformat() in off:
+        d -= timedelta(days=1)
+    return d
+
+
+def check(day, twse, tpex, old, off=()):
     """回傳問題清單。old 是網頁目前內建的資料,用來比對檔數與漲跌。"""
     out, key = [], day.isoformat()
     if twse is None:
@@ -43,7 +51,7 @@ def check(day, twse, tpex, old):
         diff = [c for c, p in {**new["T"], **new["O"]}.items() if c in old["q"] and old["q"][c][2][i] not in (None, p)]
         if diff:
             out.append(f"與已發布的同日收盤不同:{len(diff)} 檔")
-    elif old["days"][-1] < key:
+    elif old["days"][-1] == before(day, off).isoformat():        # 網頁停在更早的日子時,多日漲跌會誤判,所以不比
         jump = [c for c, p in {**new["T"], **new["O"]}.items() if c in old["q"] and old["q"][c][2][-1] and abs(p / old["q"][c][2][-1] - 1) > .105]
         if len(jump) > 30:
             out.append(f"漲跌超過 10.5% 的有 {len(jump)} 檔,可能不是連續的交易日")
@@ -52,7 +60,8 @@ def check(day, twse, tpex, old):
 
 def run(now, client, log=LOG):
     data = json.loads(log.read_text(encoding="utf-8")) if log.exists() else []
-    day = expected_day(now, s.official_closed())
+    off = s.official_closed()
+    day = expected_day(now, off)
     if any(x["day"] == day.isoformat() and x["ok"] for x in data):
         return print(f"{day} 已經檢查成功,不再連線")
     old = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>',
@@ -60,7 +69,7 @@ def run(now, client, log=LOG):
     row, begin = {"day": day.isoformat(), "at": now.isoformat(timespec="minutes"), "ok": False}, time.time()
     try:
         twse, tpex = s.fetch_twse(client, day), s.fetch_tpex(client, day)
-        row.update(twse=len(twse[1]) if twse else 0, tpex=len(tpex), problems=check(day, twse, tpex, old))
+        row.update(twse=len(twse[1]) if twse else 0, tpex=len(tpex), problems=check(day, twse, tpex, old, off))
     except s.DataError as e:
         row["problems"] = [f"下載失敗:{e}"[:200]]
     row.update(ok=not row["problems"], seconds=round(time.time() - begin))
