@@ -79,6 +79,17 @@ def boundary_dbs():
     yield "lost", lost(make_db(up))
     # 2026 年農曆年:02-12 至 02-20 休市,集保由 02-13 跳到 02-26。日期取自官方日曆
     yield "holiday", make_db(up, date(2026, 3, 12), s.official_closed(), ["20260206", "20260213", "20260226", "20260306"])
+    for name, index in (("hole", up), ("hole-bear", down)):     # 內建資料中間缺 06-03 一天,原因不明
+        hole = make_db(index)
+        for t in ("days", "hist", "quotes"):
+            hole.execute(f"delete from {t} where day='2026-06-03'")
+        yield name, hole
+        if name == "hole":      # 同一天,但證交所回覆過查無資料
+            gone = make_db(index)
+            for t in ("days", "hist", "quotes"):
+                gone.execute(f"delete from {t} where day='2026-06-03'")
+            gone.execute("insert into days values('2026-06-03', null)")
+            yield "gone", gone
     late = make_db(up)      # 上櫃少最後一天
     late.execute("delete from quotes where day=? and cast(code as int) % 4 = 0", (LAST.isoformat(),))
     yield "late", late
@@ -115,6 +126,10 @@ def random_db(seed):
             retail, big = retail + rnd.choice([-.5, -.5, -.5, 0, .3]), big + rnd.choice([.4, .4, 0, -.2])
             if rnd.random() > .03:
                 db.execute("insert into chips values(?,?,?,?)", (w, code, round(retail, 2), round(big, 2)))
+    if rnd.random() < .3:
+        d = rnd.choice(days[1:-1])
+        for t in ("days", "hist", "quotes"):
+            db.execute(f"delete from {t} where day=?", (d,))
     if rnd.random() < .4:
         db.execute("delete from chips where day=?", (rnd.choice(WEEKS),))
     return db
@@ -132,7 +147,7 @@ def expected(db, otc, k=3, method=None):
                              r["shares"], r["first"], r["action"], r["code"] in otc] for r in rows)
     return {"day": m["day"], "attack": bool(m["attack"]), "bull": bool(m["bull"]),
             "picks": f(picks), "watch": f(watch), "unknown": len(unknown),
-            "problem": s.chips_problem(db, weeks, m["day"]) if len(weeks) > k else "short",
+            "holes": m["holes"], "problem": s.chips_problem(db, weeks, m["day"]) if len(weeks) > k else "short",
             "strong": None if strong is None else f(strong)}
 
 

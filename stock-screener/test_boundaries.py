@@ -75,6 +75,30 @@ class Boundaries(unittest.TestCase):
                 self.assertEqual((r["shares"], r["first"]), (0, 0))
         self.assertIsNone(b.chip_ok(dict(zip(weeks, zip(RETAIL, BIG))).get, weeks, DAY, s.shut_weeks(trading_days(70, DAY, lost))))
 
+    def test_single_day_hole(self):
+        """缺一天:有休市證據才放行,否則保留名單、暫停股數。"""
+        day, shares = "2026-06-03", lambda db, m: [[(r["code"], r["shares"] > 0, r["action"]) for r in rows] for rows in
+                                                   s.screen(db, s.price_stats(db, DAY, 0), WEEKS, m, 1e6, .01)[:2]]
+        db = self.make(holidays=[day])
+        m = s.market_state(db)
+        self.assertEqual((m["holes"], m["attack"]), ([day], True))
+        self.assertEqual(shares(db, m)[0], [("1111", False, "行情有缺,暫停股數")])
+        db.execute("insert into days values(?,null)", (day,))        # 證交所回覆過「沒有符合條件」
+        m = s.market_state(db)
+        self.assertEqual((m["holes"], shares(db, m)[0]), ([], [("1111", True, "區間內可買")]))
+        db = self.make(holidays=[day])
+        with mock.patch.object(s, "official_closed", lambda: {day}):
+            self.assertEqual(s.market_state(db)["holes"], [])
+        old = "2026-03-20"       # 超出均線會用到的範圍,不影響
+        self.assertEqual(s.market_state(self.make(days=70, holidays=[old]))["holes"], [])
+
+    def test_temporary_closure_needs_official_listing(self):
+        import holidays
+        days, listed = ["2026-07-09", "2026-07-13"], {"2026-07-01", "2026-07-09", "2026-07-13"}
+        self.assertEqual(holidays.temporary(days, set(), lambda m: listed), ["2026-07-10"])
+        self.assertEqual(holidays.temporary(days, set(), lambda m: listed | {"2026-07-10"}), [])     # 官方有開市:是資料遺失
+        self.assertEqual(holidays.temporary(days, set(), lambda m: {"2026-07-01", "2026-07-09"}), [])   # 清單還沒更新到那天之後
+
     def test_lunar_new_year_keeps_market_open(self):
         off = [f"2026-02-{d}" for d in (12, 13, 16, 17, 18, 19, 20, 27)]
         self.assertTrue(s.market_state(self.make(last="2026-03-10", holidays=off))["attack"])

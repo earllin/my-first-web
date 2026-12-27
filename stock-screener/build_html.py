@@ -34,7 +34,8 @@ def build(db, twse_codes, out, drop_days=0):
             r[2], r[3] = r[2][:-drop_days], r[3][:-drop_days]
     hist = [x for x in s.index_history(db) if x[0] <= days[-1][0]][-140:]
     data = {"days": [d for d, _ in days], "idx": [i for _, i in days], "otcDay": otc_day([d for d, _ in days], q),
-            "hist": hist, "off": sorted(s.official_closed()), "q": q, "chips": chips}
+            "hist": hist, "off": sorted(s.official_closed()),
+            "gone": [r[0] for r in db.execute("select day from days where idx is null order by day")], "q": q, "chips": chips}
     render(data, out)
 
 

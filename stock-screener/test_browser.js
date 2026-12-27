@@ -14,7 +14,7 @@ const read = page => page.evaluate(() => {
   const f = rows => rows.map(r => [r.code, r.close, r.low, r.high, r.trim, r.stop, r.shares, r.first, r.action, r.otc])
     .sort((a, b) => a[0] < b[0] ? -1 : 1);
   return {day: result.day, attack: result.attack, bull: result.bull,
-    picks: f(result.picks), watch: f(result.watch), unknown: result.unknown.length, problem: result.problem, strong: result.strong && f(result.strong)};
+    picks: f(result.picks), watch: f(result.watch), unknown: result.unknown.length, holes: result.holes, problem: result.problem, strong: result.strong && f(result.strong)};
 });
 const go = (page, id) => page.evaluate(x => { location.hash = x; route(); }, id);
 const PAGES = ["today", "etf", "pick", "hold", "bear", "gooaye", "method", "data"];
@@ -28,9 +28,11 @@ async function narrow(page, why) {
 }
 const twseOnly = r => ({...r, picks: r.picks.filter(x => !x[9]), watch: r.watch.filter(x => !x[9])});
 
-async function open(browser, file, errors) {
+const at = day => new Date(Date.parse(day + "T12:00:00+08:00"));
+async function open(browser, file, errors, now = at("2026-06-19")) {        // 假資料停在 2026-06-18,時鐘固定在隔天
   const page = await (await browser.newContext({viewport: {width: 1500, height: 900}})).newPage();
   page.on("pageerror", e => errors.push(e.message));
+  if (now) await page.clock.setFixedTime(now);
   await page.goto(pathToFileURL(file).href);
   return page;
 }
@@ -127,7 +129,7 @@ async function offline(browser, tmp, errors) {
 async function boundaries(browser, tmp, errors) {
   const {edges: X} = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8"));
   // 先確認 Python 的結果本身正確:[3 週版問題, 2 週版問題]
-  const want = {gap: ["gap", ""], gap2: ["gap", "gap"], holiday: ["", ""], lost: ["gap", "gap"], late: ["", ""], stale: ["stale", "stale"], future: ["", ""], short59: ["", ""], short60: ["", ""], short61: ["", ""]};
+  const want = {gap: ["gap", ""], gap2: ["gap", "gap"], holiday: ["", ""], lost: ["gap", "gap"], hole: ["", ""], "hole-bear": ["", ""], gone: ["", ""], late: ["", ""], stale: ["stale", "stale"], future: ["", ""], short59: ["", ""], short60: ["", ""], short61: ["", ""]};
   for (const [name, [p3, p2]] of Object.entries(want)) {
     const e = X[name];
     assert.deepStrictEqual([e.croc3.problem, e.croc2.problem], [p3, p2], name);
@@ -139,7 +141,7 @@ async function boundaries(browser, tmp, errors) {
   for (const m in X.lost) assert([...X.lost[m].picks, ...X.lost[m].watch, ...X.lost[m].strong || []].every(r => r[6] === 0 && r[7] === 0), "少一整週行情,股數必須是 0");
   let count = 0;
   for (const [name, methods] of Object.entries(X)) {
-    const page = await open(browser, path.join(tmp, name + ".html"), errors);
+    const page = await open(browser, path.join(tmp, name + ".html"), errors, at(name === "holiday" ? "2026-03-13" : "2026-06-19"));
     for (const m in methods) {
       const got = await page.evaluate(id => { S.m = id; render(); }, m).then(() => read(page)), {problem, ...rest} = methods[m];
       if (m.startsWith("croc")) assert.strictEqual(got.problem, problem, `${name} ${m}`); else { delete rest.unknown; delete got.unknown; }
@@ -158,6 +160,14 @@ async function boundaries(browser, tmp, errors) {
     await page.evaluate(() => { S.m = "croc3"; render(); });
     const text = await page.textContent("#warn");
     if (/gap|lost/.test(name)) assert.match(text, /中間有缺週/);
+    if (/hole/.test(name)) {
+      assert.deepStrictEqual(methods.croc3.holes, ["2026-06-03"]);
+      assert.match(text, /中間缺 2026-06-03 的股價,原因不明/);
+      assert.match(await page.textContent("#links"), /06-03/, "內建資料的缺漏也要能下載補齊");
+      assert([...methods.croc3.picks, ...methods.croc3.strong].every(r => r[6] === 0 && r[7] === 0) && methods.croc3.picks.length > 5, "保留名單、股數歸零");
+      assert.strictEqual(methods.croc3.picks[0][8], name === "hole" ? "行情有缺,暫停股數" : "防守,只觀察");
+    }
+    if (name === "gone") { assert.doesNotMatch(text, /中間缺/); assert(methods.croc3.picks.some(r => r[6] > 0), "確認休市就照常給股數"); }
     if (name === "lost") assert.match(text, /少了一整週/);
     if (name === "late") { assert.match(text, /上櫃股價停在 2026-06-17/); assert.match(await page.textContent("#out"), /上櫃:資料落後,不判斷/); }
     if (/gap|lost/.test(name)); else if (name === "stale") assert.match(text, /已過期/); else if (want[name]) assert.doesNotMatch(text, /集保/);
@@ -170,6 +180,38 @@ async function boundaries(browser, tmp, errors) {
   assert(await page.evaluate(() => result.season === null && result.strong.length > 0 && [...result.strong, ...result.picks].every(r => r.shares === 0 && r.first === 0 && r.action === "防守,只觀察")));
   await go(page, "bear");
   assert.match(await page.textContent("#bearout"), /不足 60 天,無法判斷是不是爛盤,不提供試單名單/);
+  // 行情過舊:以台灣時間 16:00 後的最近交易日為準。06-18 週四、06-19 端午、06-22 週一
+  await page.goto(pathToFileURL(path.join(tmp, "attack.html")).href);
+  const fresh = await read(page);
+  for (const [t, behind] of [["2026-06-18T17:00", 0], ["2026-06-21T12:00", 0], ["2026-06-22T15:59", 0], ["2026-06-22T16:00", 1], ["2026-06-23T09:00", 1], ["2026-06-23T16:00", 2], ["2026-07-10T18:00", 14]]) {
+    await page.clock.setFixedTime(new Date(t + ":00+08:00"));
+    await page.evaluate(() => render());
+    assert.strictEqual(await page.evaluate(() => result.behind), behind, t);
+    const x = await read(page), text = await page.textContent("#warn");
+    if (behind < 2) assert.deepStrictEqual(x, fresh, t);
+    else {
+      assert.deepStrictEqual([x.picks, x.watch].map(l => l.map(r => r[0])), [fresh.picks, fresh.watch].map(l => l.map(r => r[0])), "名單要保留");
+      assert([...x.picks, ...x.watch, ...x.strong].every(r => r[6] === 0 && r[7] === 0 && r[8] === "資料過舊,僅供觀察"));
+    }
+    assert.match(text + "正常", behind > 1 ? /只供觀察,已暫停建議股數/ : behind ? /歷史訊號/ : /^正常/);
+    await go(page, "today");
+    assert.match(await page.textContent("#todayout"), behind > 1 ? /僅供觀察:落後/ : behind ? /歷史訊號:落後 1/ : /資料已是最新/);
+  }
+  await page.clock.setFixedTime(at("2026-06-19"));
+  // 按「更新股價」會補查中間的缺漏:證交所回覆休市就恢復,有資料就補上
+  for (const [reply, holes] of [[{stat: "很抱歉,沒有符合條件的資料!"}, 0], [null, 1]]) {
+    const p = await open(browser, path.join(tmp, "hole.html"), errors);
+    let asked = [];
+    await p.route("https://www.twse.com.tw/**", r => {
+      asked.push(new URL(r.request().url()).searchParams.get("date"));
+      return reply ? r.fulfill({headers: {"access-control-allow-origin": "*"}, json: reply}) : r.fulfill({status: 500, body: ""});
+    });
+    await p.evaluate(() => { const t = setTimeout; window.setTimeout = (f, ms) => t(f, ms / 50); });
+    await p.click("#go"); await p.waitForFunction(DONE);
+    assert.strictEqual(asked[0], "20260603");
+    assert.deepStrictEqual(await p.evaluate(() => [result.holes.length, result.picks.some(x => x.shares > 0)]), [holes, !holes]);
+    await p.context().close();
+  }
   // 只有上櫃股價落後:上櫃股票不可用比自己股價還新的籌碼,上市不受影響
   await page.goto(pathToFileURL(path.join(tmp, "attack.html")).href);
   const before = await read(page);
@@ -410,9 +452,10 @@ async function etf(browser, tmp, errors) {
 
 async function feeds(browser, tmp, errors) {
   const html = fs.readFileSync(path.join(tmp, "attack.html")), page = await browser.newPage();
+  await page.clock.setFixedTime(at("2026-06-19"));
   page.on("pageerror", e => errors.push(e.message));
   const evil = "<img src=x onerror=window.hacked=1>";
-  let g = {checked: new Date().toISOString(), posts: [{id: 2, date: "2026-12-26T18:00:00+00:00", text: "一般貼文" + evil, links: [], ad: false, url: "javascript:alert(1)"},
+  let g = {checked: at("2026-06-18").toISOString(), posts: [{id: 2, date: "2026-12-26T18:00:00+00:00", text: "一般貼文" + evil, links: [], ad: false, url: "javascript:alert(1)"},
     {id: 1, date: "2026-12-26T18:00:00+00:00", text: "業配貼文", links: [], ad: true, url: "https://t.me/Gooaye/1"}],
     episodes: [{ep: 2, title: "EP2", url: "https://e.test/2", date: "2026-12-26T18:00:00+00:00", summary: "重點" + evil, points: [{topic: "進場", text: "等突破", minute: 5}], ideas: ["想法"]},
       {ep: 1, title: "EP1", url: "https://e.test/1", date: "2026-12-23T18:00:00+00:00"}]};
@@ -476,7 +519,7 @@ async function local(browser, tmp, errors) {
 }
 
 async function live(browser, tmp, errors) {
-  const page = await open(browser, path.join(__dirname, "stock-screener.html"), errors);
+  const page = await open(browser, path.join(__dirname, "stock-screener.html"), errors, null);
   await page.click("#go");
   await page.waitForFunction(DONE, null, {timeout: 300000});
   const msg = await page.textContent("#msg"), r = await read(page);

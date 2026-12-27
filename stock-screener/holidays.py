@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """更新證交所官方休市日曆 holidays.json:python holidays.py。每年 12 月公布隔年日期後執行一次。
 
-用來分辨「整週休市」與「資料遺失」。颱風等臨時休市不在官方日曆內,只會讓程式更保守。
+用來分辨「休市」與「資料遺失」。颱風等臨時休市不在年度日曆內,執行時會用證交所的每月成交資訊
+(列出該月所有交易日)確認:那天不在清單上、前後日期都在,才記為臨時休市。
 """
 import json
 import re
@@ -30,6 +31,24 @@ def parse(d, year):
     return sorted(out)
 
 
+def listed_days(client, month):
+    """證交所每月成交資訊裡的交易日。month 為 2026-07。"""
+    d = client.json(f"https://www.twse.com.tw/exchangeReport/FMTQIK?response=json&date={month.replace('-', '')}01")
+    if d.get("stat") != "OK" or not d.get("data"):
+        raise s.DataError(f"證交所 {month} 成交資訊回應異常:{d.get('stat')}")
+    return {f"{int(y) + 1911}-{m}-{x}" for y, m, x in (r[0].split("/") for r in d["data"])}
+
+
+def temporary(days, off, listed):
+    """days(行情日期)之間的平日,不在年度日曆、也不在官方交易日清單。清單要涵蓋那天前後才算數。"""
+    out = []
+    for d in s.weekday_holes(days, off):
+        month = listed(d[:7])
+        if d not in month and min(month) < d < max(month):
+            out.append(d)
+    return out
+
+
 def main():
     client, now, years = s.Client(3), date.today(), {}
     for year in range(now.year - 1, now.year + 2):
@@ -41,8 +60,15 @@ def main():
             print(f"隔年日曆尚未公布,略過:{e}")
         time.sleep(1)
     old = json.loads(s.HOLIDAYS.read_text(encoding="utf-8"))["years"] if s.HOLIDAYS.exists() else {}
+    kept = json.loads(s.HOLIDAYS.read_text(encoding="utf-8")).get("temporary", []) if s.HOLIDAYS.exists() else []
+    db, cache = s.open_db(s.HERE / "cache.sqlite"), {}
+    days = [d for d, _ in s.index_history(db)]
+    db.close()
+    off = {d for v in years.values() for d in v} | set(kept)
+    extra = temporary(days, off, lambda m: cache.get(m) or cache.setdefault(m, listed_days(client, m)))
+    print("新確認的臨時休市:", "、".join(extra) or "無")
     s.HOLIDAYS.write_text(json.dumps({"source": "https://www.twse.com.tw/zh/trading/holiday.html", "checked": now.isoformat(),
-                                      "years": dict(sorted({**old, **years}.items()))}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                                      "years": dict(sorted({**old, **years}.items())), "temporary": sorted({*kept, *extra})}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print("已更新", ", ".join(f"{y}:{len(v)} 天" for y, v in years.items()))
 
 

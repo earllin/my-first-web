@@ -367,11 +367,24 @@ def monday(day):
 
 
 def official_closed():
-    """證交所公布的休市平日(holidays.json,由 holidays.py 更新)。讀不到時回傳空集合,所有跳週都視為無法確認。"""
+    """證交所公布的休市平日與已確認的臨時休市(holidays.json,由 holidays.py 更新)。讀不到時回傳空集合,一律視為無法確認。"""
     try:
-        return {d for v in json.loads(HOLIDAYS.read_text(encoding="utf-8"))["years"].values() for d in v}
+        d = json.loads(HOLIDAYS.read_text(encoding="utf-8"))
+        return {x for v in d["years"].values() for x in v} | set(d.get("temporary", []))
     except (OSError, ValueError, KeyError):
         return set()
+
+
+def weekday_holes(days, off):
+    """行情日期之間沒有行情、也沒有休市證據的平日。"""
+    have, out = set(days), []
+    if have:
+        d, last = date.fromisoformat(min(have)), max(have)
+        while d.isoformat() < last:
+            if d.weekday() < 5 and d.isoformat() not in have and d.isoformat() not in off:
+                out.append(d.isoformat())
+            d += timedelta(days=1)
+    return out
 
 
 def shut_weeks(days=()):
@@ -430,7 +443,10 @@ def market_state(db):
     shut = shut_weeks(d for d, _ in rows)
     if lost_week([d for d, _ in rows[-SEASON_DAYS:]], shut) or lost_week(stock_days, shut):
         season = None       # 均線與前高都算不準
-    return {"day": rows[-1][0], "index": close[-1], "ma": ma, "season": season,
+    # 休市證據:官方日曆,或證交所對那天回覆「沒有符合條件」(days 的 idx 為 NULL)
+    off = official_closed() | {r[0] for r in db.execute("select day from days where idx is null")}
+    holes = sorted({*weekday_holes([d for d, _ in rows[-SEASON_DAYS:]], off), *weekday_holes(stock_days, off)})
+    return {"day": rows[-1][0], "index": close[-1], "ma": ma, "season": season, "holes": holes,
             "bull": ma is not None and above(close[-1], ma), "attack": season is not None and above(close[-1], season)}
 
 
@@ -546,6 +562,8 @@ def strong(db, stats, market, capital, risk):
                 r["buy_high"], r["stop"], capital * TRIAL, risk)
             if unknown:
                 r["action"] = "防守,只觀察"
+            elif market.get("holes"):
+                r["shares"], r["first"], r["action"] = 0, 0, HOLD
             out.append(r)
     return out
 
@@ -569,6 +587,9 @@ def screen_by(db, stats, method, market, capital, risk):
     return picks, watch
 
 
+HOLD = "行情有缺,暫停股數"
+
+
 def size(r, market, capital, risk):
     """以買進上限估算,確保買在區間內任何價位都不超過風險額度;大盤在月線下時減半,季線下為 0。"""
     r["shares"], r["first"] = position(r["buy_high"], r["stop"], capital, risk if market["bull"] else risk / 2)
@@ -576,6 +597,8 @@ def size(r, market, capital, risk):
         r["shares"] = r["first"] = 0
         if r["breakout"]:
             r["action"] = "防守,只觀察"
+    elif market.get("holes"):
+        r["shares"], r["first"], r["action"] = 0, 0, HOLD
 
 
 def chips_problem(db, weeks, last_day):
@@ -636,6 +659,10 @@ def market_text(m):
     return "進攻(大盤在季線與月線上)" if m["bull"] else "進攻但減半(大盤在季線上、月線下)"
 
 
+def holes_text(m):
+    return f"缺 {'、'.join(m['holes'])} 的行情,原因不明。均線與前高可能算錯,保留名單但暫停股數。" if m.get("holes") else ""
+
+
 def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n, problem=""):
     outdir.mkdir(exist_ok=True)
     base = outdir / f"picks-{market['day']}"
@@ -667,7 +694,7 @@ th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
 <h1>挑股結果 {market['day']}</h1>
 <p>加權指數 {market['index']:,.2f},月線 {format(market['ma'] or 0, ",.2f")},季線 {format(market['season'] or 0, ",.2f")}:<b>{state}</b>。
 流動性達標 {stats_n} 檔。籌碼期間 {weeks[0] if weeks else "無"} 至 {weeks[-1] if weeks else "無"}。</p>
-{f"<p><b>{PROBLEMS[problem]}</b></p>" if problem else ""}
+{f"<p><b>{PROBLEMS[problem]}</b></p>" if problem else ""}{f"<p><b>{holes_text(market)}</b></p>" if market.get("holes") else ""}
 <h2>{title}({len(picks)})</h2>{table(picks, True)}{note}
 <h2>觀察:籌碼符合、尚未突破({len(watch)})</h2>
 <p>只涵蓋已有 {len(weeks)} 週集保資料的股票;每週執行一次,累積 {len(weeks)} 週後涵蓋全市場。</p>
@@ -697,6 +724,8 @@ def run(a, log=print):
             yahoo_fill(db, Client(min(a.delay, 1)), today, log)
         update_index(db, client, today, log)
         market = market_state(db)
+        if market["holes"]:
+            log("注意:" + holes_text(market))
         stats = price_stats(db, market["day"], a.min_value)
         breakout = sorted(c for c, s in stats.items() if s["breakout"])
         log(f"2/3 更新集保籌碼(突破 {len(breakout)} 檔)")

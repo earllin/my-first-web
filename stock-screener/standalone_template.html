@@ -299,7 +299,9 @@ async function update() {
     const today = Date.parse(today8());
     const start = Math.max(Date.parse(S.days.at(-1)) + DAY, today - 60 * DAY);
     let first = true;
-    for (let t = start; t <= today; t += DAY) {
+    const list = dataHoles().map(d => Date.parse(d));       // 先補中間的缺漏,再抓新的
+    for (let t = start; t <= today; t += DAY) list.push(t);
+    for (const t of list) {
       const day = new Date(t).toISOString().slice(0, 10), wd = new Date(t).getUTCDay();
       if (wd === 0 || wd === 6) continue;
       $("msg").textContent = "更新中:" + day;
@@ -351,9 +353,9 @@ function importText(text) {
   if (/^\s*<(!doctype|html)/i.test(text)) throw Error("這是交易所的阻擋頁面,不是股價檔。連線太頻繁會被暫時擋下,請過一段時間再下載");
   return isPrice(text) ? importPrices(text) : `${importChips(text)} 的籌碼`;
 }
-// 內建資料之後、還沒有股價的平日。官方休市日與證交所回覆過查無資料的日子不算
+// 還沒有股價的平日:內建資料之後的日子,加上會影響計算的中間缺漏
 function missingDays() {
-  const out = [];
+  const out = dataHoles().filter(d => d <= BASE.days.at(-1));
   for (let t = Math.max(Date.parse(BASE.days.at(-1)) + DAY, Date.parse(today8()) - 40 * DAY); t <= Date.parse(today8()); t += DAY) {
     const d = new Date(t).toISOString().slice(0, 10);
     if (![0, 6].includes(new Date(t).getUTCDay()) && !S.days.includes(d) && !(S.off || []).includes(d) && !(BASE.off || []).includes(d)) out.push(d);
@@ -433,7 +435,38 @@ function weeksProblem(weeks, need, lastDay, shut) {
 }
 const PROBLEMS = {short: "集保資料週數不足,無法判斷籌碼。", future: "集保資料晚於股價日期,不可使用。請先更新股價。",
   gap: "集保資料中間有缺週,不能判斷連續下降。請補齊缺的那一週。", stale: "集保資料已過期,缺最近一週。請下載並匯入本週集保籌碼,更新前不提供籌碼候選。"};
+// 休市證據:官方日曆 BASE.off,或證交所對那天回覆查無資料(BASE.gone、S.off)
+const closedDays = () => new Set([...(BASE.off || []), ...(BASE.gone || []), ...(S.off || [])]);
+// 行情日期之間沒有行情、也沒有休市證據的平日(與 screener.py 的 weekday_holes 相同)
+function weekdayHoles(days, off) {
+  const have = new Set(days), out = [], list = [...have].sort();
+  for (let t = Date.parse(list[0]); t < Date.parse(list.at(-1)); t += DAY) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    if (![0, 6].includes(new Date(t).getUTCDay()) && !have.has(d) && !off.has(d)) out.push(d);
+  }
+  return out;
+}
+// 影響均線與前高的缺漏:大盤最近 60 天與個股最近 61 天
+const dataHoles = () => [...new Set([...weekdayHoles(S.hist.slice(-60).map(x => x[0]), closedDays()), ...weekdayHoles(S.days.slice(-61), closedDays())])].sort();
+// 股價日期之後,已收盤且資料應已公布(台灣時間 16:00 起)的交易日數
+function daysBehind(day) {
+  const off = closedDays(), now = new Date(Date.now() + 8 * 36e5), due = now.toISOString().slice(0, 10);
+  let n = 0;
+  for (let t = Date.parse(day) + DAY; t <= Date.parse(due); t += DAY) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    if (![0, 6].includes(new Date(t).getUTCDay()) && !off.has(d) && (d < due || now.getUTCHours() >= 16)) n++;
+  }
+  return n;
+}
+const OLD = "資料過舊,僅供觀察", HOLD = "行情有缺,暫停股數";
+// 行情落後 2 個交易日以上:名單保留當歷史訊號,股數歸零。compute 只看資料本身,不看今天幾號
+function gate(r) {
+  r.behind = daysBehind(r.day);
+  if (r.behind > 1) for (const x of new Set([...r.picks, ...r.watch, ...(r.strong || [])])) Object.assign(x, {shares: 0, first: 0, action: x.late ? x.action : OLD});
+  return r;
+}
 function compute() {
+  const holes = dataHoles();      // 有原因不明的缺漏:保留名單,暫停股數
   // 少一整週行情時,均線與前高都算不準,當成大盤資料不足
   const shut = shutWeeks(), lost = lostWeek(S.hist.slice(-60).map(x => x[0]), shut) || lostWeek(S.days.slice(-61), shut);
   const n = S.days.length, ma = n >= 20 ? avg(S.idx.slice(-20)) : null, bull = ma !== null && above(S.idx.at(-1), ma),
@@ -445,7 +478,7 @@ function compute() {
     return [k, {weeks: w, problem: weeksProblem(w, k + 1, day, shut)}];
   }));
   const chipSet = {T: chipsFor(S.days.at(-1)), O: chipsFor(S.otcDay)}, {weeks, problem} = chipSet.T[K];
-  const out = {day: S.days.at(-1), index: S.idx.at(-1), ma, bull, season, attack, lost, weeks, problem, K, method: M.id, strong: n > 60 ? [] : null, picks: [], watch: [], unknown: [], liquid: 0};
+  const out = {day: S.days.at(-1), index: S.idx.at(-1), ma, bull, season, attack, lost, holes, weeks, problem, K, method: M.id, strong: n > 60 ? [] : null, picks: [], watch: [], unknown: [], liquid: 0};
   const capital = S.capital ?? 1e6, rank = [], rows = [];
   for (const code in S.q) {
     const [name, mkt, C, V] = S.q[code], end = mkt === "O" ? otcEnd : n;
@@ -463,8 +496,8 @@ function compute() {
     const way = close < low ? "尚未突破" : close <= high ? "區間內可買" : "已超過,等拉回";
     const vol = V.slice(end - 21, end), usual = vol.includes(null) ? 0 : avg(vol.slice(0, 20));
     row.ratio = usual ? vol[20] / usual : null;
-    const shares = attack && !late ? size(capital, bull ? .01 : .005) : 0;
-    Object.assign(row, {late, breakout, shares, first: Math.floor(shares / 3), action: late ? LATE : breakout && !attack ? "防守,只觀察" : way,
+    const shares = attack && !late && !holes.length ? size(capital, bull ? .01 : .005) : 0;
+    Object.assign(row, {late, breakout, shares, first: Math.floor(shares / 3), action: late ? LATE : !attack ? breakout ? "防守,只觀察" : way : holes.length ? HOLD : way,
       gain: null, fit: {breakout: true, volume: row.ratio !== null && row.ratio >= 2}});
     rows.push(row);
     // 60 日漲幅與均線多頭:61 天都有成交、沒有除權息跳動才算
@@ -472,8 +505,8 @@ function compute() {
     if (p.length === 61 && !p.some((x, i) => x == null || i && Math.abs(x / p[i - 1] - 1) > .105)) {
       row.gain = p[60] / p[0] - 1;
       row.fit.trend = above(avg(p.slice(-5)), avg(p.slice(-20))) && above(avg(p.slice(-20)), avg(p.slice(-60)));
-      const trial = attack || season === null ? 0 : size(capital * .25, .01);      // 不足 60 天不知道是不是爛盤,不給股數
-      rank.push([row, {...row, shares: trial, first: Math.floor(trial / 3), action: season === null ? "防守,只觀察" : way}]);
+      const trial = attack || season === null || holes.length ? 0 : size(capital * .25, .01);      // 不足 60 天不知道是不是爛盤,不給股數
+      rank.push([row, {...row, shares: trial, first: Math.floor(trial / 3), action: season === null ? "防守,只觀察" : holes.length ? HOLD : way}]);
     }
     for (const k of [3, 2]) {
       const use = chipSet[mkt][k], w = use.weeks.map(x => S.chips[x][code]);
@@ -671,9 +704,9 @@ function renderToday(r, now) {
   const todo = [];
   if (act.length) todo.push(`先處理 <a href="#hold">${act.length} 筆持股</a>:${act.map(h => esc(`${h.code} ${h.state}`)).join(";")}。`);
   else todo.push(lots.some(h => h.n) ? "持股沒有需要動作的。" : '還沒有持股。買進後到<a href="#hold">持股頁</a>記錄,每天會告訴你續抱或下車。');
-  todo.push(r.attack ? `有 <a href="#pick">${can.length} 檔候選</a>在買進區間內。寫得出理由才買。` : '不買新股票,保留現金。可看<a href="#bear">爛盤頁</a>的試驗名單。');
+  todo.push(r.behind > 1 || r.attack && r.holes.length ? '先更新或補齊股價。在那之前不買新股票。' : r.attack ? `有 <a href="#pick">${can.length} 檔候選</a>在買進區間內。寫得出理由才買。` : '不買新股票,保留現金。可看<a href="#bear">爛盤頁</a>的試驗名單。');
   todo.push('<a href="#etf">ETF</a> 定期定額照常扣款,不看季線。');
-  $("todayout").innerHTML = `<h1>${state[0]}:${state[1]}</h1><p class="lead">股價日期 ${r.day}</p>
+  $("todayout").innerHTML = `<h1>${state[0]}:${state[1]}</h1><p class="lead">股價日期 ${r.day}。${r.behind > 1 ? `<b>僅供觀察:落後 ${r.behind} 個交易日,不提供股數</b>` : r.behind ? "<b>歷史訊號:落後 1 個交易日,請先更新</b>" : r.holes.length ? "<b>行情有缺:暫停股數</b>" : "資料已是最新"}</p>
     <div class="grid">${card("加權指數", int(r.index), r.ma ? `月線 ${int(r.ma)}` : "月線資料不足")}${card("與季線距離", r.season ? sg(gap(r)) + "%" : "-", r.season ? `季線 ${int(r.season)}` : "資料不足", r.season ? r.attack ? "up" : "down" : "")}
     ${card("候選股票", now(r.picks).length, METHODS.find(m => m.id === r.method).name + (r.attack ? `,可買 ${can.length} 檔` : ",只觀察"))}${card("持股要動作", act.length, `共 ${lots.filter(h => h.n).length} 筆`, act.length ? "act" : "")}</div>
     <h2>今天做什麼</h2><ol>${todo.map(t => `<li>${t}</li>`).join("")}</ol>
@@ -828,14 +861,14 @@ async function loadFeeds() {
 }
 
 function render() {
-  const r = window.result = compute(), stale = S.otcDay < r.day, warn = [];
+  const r = window.result = gate(compute()), stale = S.otcDay < r.day, warn = [];
   const now = rows => stale ? rows.filter(x => !x.otc) : rows;
   if (r.problem) warn.push(PROBLEMS[r.problem] + (r.weeks.length ? `目前有 ${r.weeks.join("、")}。` : ""));
   if (r.lost) warn.push("行情中間少了一整週,而且官方日曆那週有開市。均線與前高不可信,所有新倉股數歸零。請補匯入。");
   if (stale) warn.push(`上櫃股價停在 ${S.otcDay},比上市舊。上櫃股票${LATE}。`);
-  if (missingDays().some(d => d > r.day && d < today8())) warn.push(`股價停在 ${r.day},之後可能還有交易日沒更新。請先按「更新股價」再看候選。`);
-  const holes = missingDays().filter(d => d < r.day);
-  if (holes.length) warn.push(`中間缺 ${holes.join("、")} 的股價。若那天是交易日請補匯入,否則均線會算錯;若是休市可忽略。`);
+  if (r.behind === 1) warn.push(`股價停在 ${r.day},落後 1 個交易日。以下是當天的歷史訊號,請先更新股價再決定。`);
+  if (r.behind > 1) warn.push(`股價停在 ${r.day},落後 ${r.behind} 個交易日。名單只供觀察,已暫停建議股數。請先更新股價。`);
+  if (r.holes.length) warn.push(`中間缺 ${r.holes.join("、")} 的股價,原因不明。均線與前高可能算錯,保留名單但暫停股數。按「更新股價」會自動補查;若證交所回覆當天休市就會恢復。`);
   if (framed) warn.push("網頁開在預覽視窗裡,更新與儲存可能被擋。請下載檔案,用 Chrome 或 Edge 開啟。");
   if (!canSave) warn.push("這個瀏覽器不允許儲存,關閉網頁後更新過的資料會消失。");
   $("warn").innerHTML = warn.map(w => `<p class="warn">${esc(w)}</p>`).join("");
