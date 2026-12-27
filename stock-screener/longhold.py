@@ -2,8 +2,10 @@
 """第三階段研究:出場規則、低換手策略與 ETF 配置。規則與門檻見 RESEARCH_PLAN.md,只供研究,不影響選股頁。
 
   python longhold.py exits       A 出場規則
+  python longhold.py accounts    A 連續操作的帳戶
   python longhold.py books       B 低換手策略、C 成本敏感度
   python longhold.py etf         E ETF 配置
+  python longhold.py premium     E ETF 折溢價(會向證交所查 10 次)
 
 需要 long.sqlite、long2.sqlite(experiments.py long-data)與 long-bench.sqlite(加權報酬指數)。
 """
@@ -189,7 +191,7 @@ def trail(P, c, e, buy, j, st8):
 
 
 EXITS = {"原版": orig(), "取消3天": orig(False),
-         **{f"固定{k}天": (lambda k: lambda P, c, e, buy, j, st8: 1 if j == e + k - 1 else 0)(k) for k in (5, 10, 20, 60, 120)},
+         **{f"固定{k}天": (lambda k: lambda P, c, e, buy, j, st8: 1 if j >= e + k - 1 else 0)(k) for k in (5, 10, 20, 60, 120)},
          "跌破月線": lambda P, c, e, buy, j, st8: 1 if P.F[c][j] < P.ma(c, j, 20) else 0,
          "跌破季線": lambda P, c, e, buy, j, st8: 1 if P.F[c][j] < P.ma(c, j, 60) else 0,
          "ATR 停損": trail}
@@ -276,10 +278,9 @@ def exits(P, start=252):
         rows += [(i, net(f)) for f, (_, i, _) in zip(R[best], fixed) if P.days[i][:4] == str(y)]
     lo, hi = blocks(by_month(rows, P.days))
     print(f"滾動選最佳出場: {len(rows)} 筆 平均 {p2(st.fmean(v for _, v in rows))} [{p2(lo)}~{p2(hi)}] " + " ".join(used))
-    exit_accounts(P, start)
 
 
-def exit_accounts(P, start):
+def exit_accounts(P, start=252):
     print("連續操作,5 檔帳戶(10 次隨機挑股的中位數):")
     fee = COSTS["目前"]
     for name, rule in EXITS.items():
@@ -572,7 +573,8 @@ def assets(tr, e50, spy, ief, fx):
     old = [d for d in days if d < "2009-01-05"]
     split = old[-1]
     for k, d in enumerate(days):
-        u, f = ud[bisect_left(ud, d) - 1], fx[fd[bisect_left(fd, d) - 1]][1]
+        j = bisect_left(fd, d)
+        u, f = ud[bisect_left(ud, d) - 1], st.median(fx[x][1] for x in fd[max(0, j - 5):j])     # Yahoo 匯率有錯值(2011-10-25 為 1.80),取前 5 日中位數
         e5 = [x for x in (d,) if x in e50]
         tw = tr[d] / tr[split] if d <= split else (e50[d][1] / e50[min(x for x in e50 if x >= "2009-01-05")][1] if e5 else out[-1][1])
         out.append((d, tw, spy[u][1] * f * (1 - .005 / YEAR) ** k, ief[u][1] * f * (1 - .008 / YEAR) ** k))
@@ -642,6 +644,42 @@ def etf_report(A):
               f"2007-10 至 2008-12 {p1(crash)} 調整 {turns} 次 每月贏台股 {p2(st.fmean(d))} [{p2(z[0])}~{p2(z[1])}] → {'基準' if not any(d) else '通過' if z[0] > 0 else '觀察' if better else '未通過'}")
 
 
+POOL = {"台股": ("0050", "006208", "0056", "00878", "00713", "00919", "00929"), "美股": ("00646", "00662", "00757")}
+
+
+def premium_trades(gap, px, hit, hold=5):
+    """gap:{日: 折溢價 %};px:{日: (還原開盤, 還原收盤)}。收盤符合 hit,隔天開盤買,抱 hold 天後開盤賣。
+    回傳 [(訊號日, 毛報酬, 同一檔所有日子的平均毛報酬)]。"""
+    days = sorted(px)
+    r = [px[days[i + 1 + hold]][0] / px[days[i + 1]][0] - 1 for i in range(len(days) - hold - 1)]
+    all_, out, i = [v for d, v in zip(days, r) if d in gap], [], 0
+    while i < len(r):
+        if days[i] in gap and hit(gap[days[i]]):
+            out.append((days[i], r[i], st.fmean(all_)))
+            i += hold + 1
+        else:
+            i += 1
+    return out
+
+
+def premium_report(data):
+    """data:{代號: (gap, px)}"""
+    buy, sell = rates(ETF, COSTS["目前"])
+    for group, codes in POOL.items():
+        for name, hit in (("折價達 0.5% 買進", lambda v: v <= -.5), ("溢價達 1% 時", lambda v: v >= 1)):
+            T = sorted(t for c in codes for t in premium_trades(*data[c], hit))
+            if not T:
+                print(f"{group} {name}: 0 筆 → 無法驗證")
+                continue
+            days = sorted({d for g, _ in data.values() for d in g})
+            at = {d: i for i, d in enumerate(days)}
+            r, x = [(1 + v) * (1 - sell) / (1 + buy) - 1 for _, v, _ in T], [v - m for _, v, m in T]
+            a, z = (blocks(by_month([(at[t[0]], v) for t, v in zip(T, w)], days)) for w in (r, x))
+            ok = len(T) >= 100 and a[0] > 0 and z[0] > 0
+            print(f"{group} {name}: {len(T)} 筆({len({t[0][:7] for t in T})} 個月) 淨報酬 {p2(st.fmean(r))} [{p2(a[0])}~{p2(a[1])}] 比平常多 {p2(st.fmean(x))} [{p2(z[0])}~{p2(z[1])}] → "
+                  + ("觀察" if ok else "無法驗證(樣本不足)" if len(T) < 100 else "未通過"))
+
+
 # ---------- 執行 ----------
 def load():
     first, second = b.open_db("long.sqlite"), b.open_db("long2.sqlite")
@@ -668,6 +706,27 @@ def etf():
     etf_report(assets(tr, e50, *(e.history(c, k) for k in ("SPY", "IEF", "TWD=X"))))
 
 
+def premium():
+    import json
+    import time
+    import urllib.parse
+    import urllib.request
+    from datetime import date
+    data, c = {}, s.Client(3)
+    today = date.today()
+    for code in (k for v in POOL.values() for k in v):
+        q = urllib.parse.urlencode({"id": code, "startDate": f"{today.year - 3}/{today:%m/%d}", "endDate": f"{today:%Y/%m/%d}", "type": "fundPric"})
+        req = urllib.request.Request("https://www.twse.com.tw/zh/ETFortune/ajaxEtfInfoChart", q.encode(), {"User-Agent": "Mozilla/5.0"})
+        got = json.load(urllib.request.urlopen(req, timeout=30))["atmps"]
+        gap = {r["date"].replace("/", "-"): float(r["count"]) for r in got if r["count"] not in (None, "")}
+        px = {d: v for d, v in e.history(c, f"{code}.TW").items() if d >= min(gap)}
+        data[code] = gap, px
+        v = sorted(gap.values())
+        print(f"{code}: {len(gap)} 天,{min(gap)} 起,折溢價 {v[0]:.2f}% 至 {v[-1]:.2f}%,中位 {st.median(v):.2f}%;缺股價 {len(set(gap) - set(px))} 天", flush=True)
+        time.sleep(3)
+    premium_report(data)
+
+
 if __name__ == "__main__":
     k = sys.argv[1] if len(sys.argv) > 1 else ""
-    exits(load()) if k == "exits" else books(load()) if k == "books" else etf() if k == "etf" else print(__doc__)
+    exits(load()) if k == "exits" else exit_accounts(load()) if k == "accounts" else books(load()) if k == "books" else etf() if k == "etf" else premium() if k == "premium" else print(__doc__)

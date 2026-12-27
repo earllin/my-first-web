@@ -79,6 +79,9 @@ class Longhold(unittest.TestCase):
             f = h.leave(P, c, i, 100.0, h.EXITS[f"固定{k}天"]) if i + k < 300 else None
             if f:
                 self.assertEqual(f, [(i, -1, 100.0), (i + k, 1.0, x.o[i + k])])
+        gap = P.X[P.codes[1]]            # 到期那天缺價,下一個有成交的日子仍要賣
+        gap.o[258] = gap.h[258] = gap.l[258] = gap.c[258] = None
+        self.assertEqual(h.leave(P, P.codes[1], 254, 100.0, h.EXITS["固定5天"])[-1][0], 260)
         self.assertEqual(h.leave(P, c, i, 1e6, h.EXITS["原版"])[-1][0] <= i + 3, True)       # 3 天沒脫離成本
         for name, rule in h.EXITS.items():
             f = h.leave(P, c, i, 100.0, rule)
@@ -123,6 +126,17 @@ class Longhold(unittest.TestCase):
         A = h.assets(tr, {"2009-01-05": (1, 50.0), "2009-01-06": (1, 55.0)}, us, us, {d: (1, 1.0) for d in us})
         self.assertEqual(A[0][2], 10)               # 台灣 12-01 只能用前一個美股交易日
         self.assertAlmostEqual(A[-1][1] / A[-2][1], 1.1)
+        bad = {d: (1, .05 if d == "2008-12-10" else 1.0) for d in us}      # 匯率單日錯值不影響淨值
+        self.assertEqual(h.assets(tr, {"2009-01-05": (1, 50.0), "2009-01-06": (1, 55.0)}, us, us, bad), A)
+
+    def test_premium(self):
+        """收盤看到折價,隔天開盤才買;同一檔不重疊;除權息或錯價不在這裡處理。"""
+        days = [f"2026-01-{d:02}" for d in range(1, 21)]
+        px = {d: (100.0 + i, 0) for i, d in enumerate(days)}
+        gap = {d: (-1.0 if d in ("2026-01-03", "2026-01-05", "2026-01-10") else 0.0) for d in days}
+        T = h.premium_trades(gap, px, lambda v: v <= -.5)
+        self.assertEqual([t[0] for t in T], ["2026-01-03", "2026-01-10"])
+        self.assertAlmostEqual(T[0][1], 108 / 103 - 1)
 
     def test_reports_run(self):
         P = panel(1900)
@@ -130,6 +144,7 @@ class Longhold(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             h.exits(P)
+            h.exit_accounts(P)
             h.books(P)
         text = out.getvalue()
         self.assertEqual((text.count("→"), "nan" in text), (19, False), text[-500:])
