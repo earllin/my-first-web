@@ -2,6 +2,7 @@
 """方法實驗:快速版鱷魚口、爛盤強勢股、跌深買進、反向 ETF。結果整理在 docs/experiments.json。
 
   python experiments.py chips    快速版鱷魚口與爛盤強勢股(需 backtest.sqlite)
+  python experiments.py methods  選股頁的突破類方法:純突破、帶量突破、均線多頭、強勢動能
   python experiments.py index    跌深買進、反向 ETF、0050 均線(會向 Yahoo 下載 3 檔歷史)
 """
 import json
@@ -79,6 +80,40 @@ def chips():
         for top in (.05, .10):
             b.summary(f"季線下突破,{back} 日漲幅前 {top:.0%}",
                       [t for c in X for t in go(c, lambda i: rank.get(i, {}).get(c, 1) < top)], bench)
+
+
+def methods():
+    """全市場,同一期間、同一套進出場。條件在回測前就定好,只跑一次。"""
+    db = b.open_db()
+    days, X = b.load(db)
+    listed = {r[0] for r in db.execute("select code from listed")}
+    n, start = len(days), 60
+    tw = [dict(db.execute("select * from twii")).get(d) for d in days]
+    ot = [dict(db.execute("select * from idx")).get(d) for d in days]
+    bench = lambda t: t[6][t[2] - 1] / t[6][t[0]] - 1
+    up = [i >= 59 and tw[i] > sum(tw[i - 59:i + 1]) / 60 for i in range(n)]
+    clean = lambda x, i: x.c[i] and all(x.c[i - 60:i + 1]) and not any(j in x.bad for j in range(i - 59, i + 1))
+    rank = {}
+    for i in range(start, n):
+        r = sorted(((x.c[i] / x.c[i - 60] - 1, c) for c, x in X.items()
+                    if clean(x, i) and sum(x.v[i - 19:i + 1]) / 20 >= 5e7), reverse=True)
+        rank[i] = {c: k / len(r) for k, (_, c) in enumerate(r)}
+    avg = lambda x, i, k: sum(x.c[i - k + 1:i + 1]) / k
+    rules = {"純突破": lambda c, x, i: True,
+             "帶量突破": lambda c, x, i: x.v[i] >= 2 * sum(x.v[i - 20:i]) / 20,
+             "均線多頭": lambda c, x, i: clean(x, i) and avg(x, i, 5) > avg(x, i, 20) > avg(x, i, 60),
+             "強勢動能": lambda c, x, i: rank[i].get(c, 1) < s.STRONG_TOP}
+    mid, base = (start + n) // 2, None
+    print(f"{days[start]} 至 {days[-1]},加權 {tw[-1] / tw[start] - 1:+.1%}")
+    for name, rule in rules.items():
+        t = [(*q, c, tw if c in listed else ot) for c, x in X.items() for q in b.walk(x, n, start, lambda i: rule(c, x, i))]
+        b.summary(name, t, bench)
+        b.summary("  大盤在季線上", [q for q in t if up[q[0]]], bench)
+        b.summary("  前半", [q for q in t if q[0] < mid], bench)
+        b.summary("  後半", [q for q in t if q[0] >= mid], bench)
+        base = base or t
+        if t is not base:
+            b.difference("  減純突破", t, base)
 
 
 # ---------- 指數與 ETF ----------
@@ -160,4 +195,4 @@ def index():
 
 
 if __name__ == "__main__":
-    {"chips": chips, "index": index}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()
+    {"chips": chips, "methods": methods, "index": index}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()

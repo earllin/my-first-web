@@ -37,6 +37,10 @@ def make_db(index):
         code, price = str(1101 + k), rnd.choice([8, 30, 80, 300, 700, 1500])
         volume = rnd.choice([1000, 6000, 30000]) * 10000     # 部分股票流動性不足
         for d in days[-65:]:
+            if d == days[-1] and k % 3 == 0:
+                volume *= 2.5      # 帶量
+            if d == days[-1] and k % 3 == 1:
+                volume *= 1.6      # 有放大但不到 2 倍
             price *= 1 + rnd.gauss(0.002, 0.015)     # 60 日漲幅會拉開差距
             db.execute("insert into quotes values(?,?,?,?,?)", (d, code, f"測試{k}", round(price, 2), volume))
         step = rnd.choice([-0.5, -0.5, 0.3])
@@ -48,10 +52,12 @@ def make_db(index):
     return db
 
 
-def expected(db, otc, k=3):
+def expected(db, otc, k=3, method=None):
     m = s.market_state(db)
     stats = s.price_stats(db, m["day"], 5e7)
     picks, watch, unknown = s.screen(db, stats, WEEKS[-k - 1:], m, CAPITAL, RISK)
+    if method:
+        (picks, watch), unknown = s.screen_by(db, stats, method, m, CAPITAL, RISK), []
     f = lambda rows: sorted([r["code"], r["close"], r["buy_low"], r["buy_high"], r["trim"], r["stop"],
                              r["shares"], r["first"], r["action"], r["code"] in otc] for r in rows)
     return {"day": m["day"], "attack": bool(m["attack"]), "bull": bool(m["bull"]),
@@ -95,7 +101,9 @@ def main(out):
         db = make_db(index)
         build_html.build(db, twse, out / f"{name}.html")
         result[name] = expected(db, codes - twse)
-        result[name + "-fast"] = expected(db, codes - twse, s.FAST_WEEKS)
+        result[name + "-croc2"] = expected(db, codes - twse, s.FAST_WEEKS)
+        for method in ("breakout", "volume", "trend", "strong"):
+            result[f"{name}-{method}"] = expected(db, codes - twse, method=method)
     # 更新測試:少最後兩天股價與最後一週籌碼,由網頁自己補上
     db = make_db(INDEX["attack"])
     days = weekdays(2)

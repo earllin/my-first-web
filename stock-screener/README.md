@@ -36,6 +36,8 @@ python screener.py --serve --capital 1000000
 
 快速版鱷魚口只看連 2 週(`--fast`,網站在選股頁切換)。1 週版測過沒有效果,不提供。
 
+選股頁另有四種不看籌碼的方法:純突破、帶量突破、均線多頭、強勢動能(`screener.py` 的 `screen_by()`)。命令列版的報告只有鱷魚口。六種方法都沒有證據能賺錢,數字見選股頁或 `STRATEGY.md` 第 2 節。
+
 爛盤強勢股(試驗):大盤在季線下時,60 日漲幅前 5% 且突破 20 日新高。需要 61 天股價,目前只有網站會顯示;股數用平常四分之一的規模。
 
 ## 上車與下車價
@@ -88,7 +90,7 @@ python screener.py --serve --capital 1000000
 - 限制:不到一年;股票名單取自現有股票,有存活者偏差;減碼賣一半、不加碼是回測的假設;未計資金配置。
 - 季線需 60 天資料,故季線兩列只含 2026-03-09 之後的訊號。
 
-快速版、爛盤方法的測試:`python experiments.py chips`、`python experiments.py index`。
+快速版、爛盤方法的測試:`python experiments.py chips`、`python experiments.py methods`、`python experiments.py index`。
 
 重現:`python backtest.py yahoo --market T`、`chips --market T`(上櫃改 `O`),再執行 `report`。
 

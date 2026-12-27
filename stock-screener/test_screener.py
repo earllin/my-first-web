@@ -1,4 +1,6 @@
 import argparse
+import io
+import socket
 import json
 import tempfile
 import threading
@@ -95,6 +97,19 @@ class Rules(unittest.TestCase):
         self.assertEqual(s.strong(self.db, st, {"attack": True}, 1e6, .01)[0]["shares"], 0)
         self.db.execute("delete from days where day='2026-01-01'")
         self.assertIsNone(s.strong(self.db, st, bear, 1e6, .01))
+
+    def test_volume_and_trend(self):
+        self.prices("1111", [100] * 60 + [101])
+        self.prices("2222", [100 + i for i in range(61)])
+        self.prices("3333", [160 - i for i in range(40)] + [122 + i for i in range(21)])     # 月線仍低於季線
+        self.db.execute("update quotes set value=2e8 where code='1111' and day='2026-03-02'")
+        st = s.price_stats(self.db, "2026-03-02", 0)
+        pick = lambda m: sorted(r["code"] for r in s.screen_by(self.db, st, m, BULL, 1e6, .01)[0])
+        self.assertEqual((pick("breakout"), pick("volume"), pick("trend")), (["1111", "2222", "3333"], ["1111"], ["1111", "2222"]))
+        self.db.execute("update quotes set value=1.99e8 where code='1111' and day='2026-03-02'")
+        self.db.execute("update quotes set close=130 where code='1111' and day<'2026-01-20'")   # 季線在上,且有跳動
+        st = s.price_stats(self.db, "2026-03-02", 0)
+        self.assertEqual((pick("volume"), pick("trend")), ([], ["2222"]))
 
     def test_position(self):
         self.assertEqual(s.position(100, 92, 1e6, .01), (1250, 416))
@@ -221,6 +236,22 @@ class Gooaye(unittest.TestCase):
         ok, d = self.run_with(self.GOOD, page="<html>改版</html>", feed=b"<bad")
         self.assertEqual((ok, len(d["posts"]), d["episodes"][0]["summary"]), (False, 2, "重點"))
 
+    def test_busy_model_falls_back(self):
+        used = []
+
+        def urlopen(req, timeout):
+            used.append(req.full_url)
+            if len(used) == 1:
+                raise urllib.error.HTTPError(req.full_url, 502, "", {}, io.BytesIO(b"upstream"))
+            if len(used) == 2:
+                raise TimeoutError("timed out")
+            r = mock.MagicMock()
+            r.__enter__.return_value.read.return_value = b'{"ok": 1}'
+            return r
+        with mock.patch("urllib.request.urlopen", urlopen), mock.patch("time.sleep"), mock.patch("builtins.print"):
+            self.assertEqual(g.generate(b"{}"), {"ok": 1})
+        self.assertEqual([m in u for m, u in zip(g.MODELS, used)], [True] * 3)
+
     def test_bad_ai_output(self):
         with self.assertRaises(RuntimeError):
             g.check_summary({"summary": "x", "points": [], "ideas": []})
@@ -239,7 +270,9 @@ class Web(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             app = s.App(SimpleNamespace(out=Path(d)), runner)
-            port = 18765
+            with socket.socket() as k:      # 挑空的埠,同時跑兩份測試才不會相撞
+                k.bind(("127.0.0.1", 0))
+                port = k.getsockname()[1]
             server = s.make_server(app, port)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             url = f"http://127.0.0.1:{port}"

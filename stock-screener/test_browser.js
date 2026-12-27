@@ -41,7 +41,7 @@ async function offline(browser, tmp, errors) {
 
   // 1. 三種大盤狀態,HTML 與 Python 必須逐筆相同
   const want = {attack: [true, true], half: [true, false], defend: [false, false]};
-  for (const [name, e] of Object.entries(E.states).filter(x => !x[0].endsWith("-fast"))) {
+  for (const [name, e] of Object.entries(E.states).filter(x => !x[0].includes("-"))) {
     assert.deepStrictEqual([e.attack, e.bull], want[name], "假資料的大盤狀態不對");
     assert(e.picks.length > 5 && e.watch.length > 5, "假資料的候選太少,比對沒有意義");
     assert.strictEqual(e.picks.some(r => r[6] > 0), e.attack, "防守時股數必須是 0,進攻時不可全為 0");
@@ -51,14 +51,24 @@ async function offline(browser, tmp, errors) {
     assert.strictEqual(e.strong.some(r => r[6] > 0), !e.attack, "強勢股只在防守時給試單股數");
     await go(page, "bear");
     assert.match(await page.textContent("#bearout"), e.attack ? /不使用這份名單/ : new RegExp(`今天符合\\(${e.strong.length}\\)`));
-    const fast = E.states[name + "-fast"];
-    assert(fast.picks.length > e.picks.length, "假資料要讓快速版多出候選");
     await go(page, "pick");
-    await page.click("[data-k='2']");
-    assert.deepStrictEqual(await read(page), fast, name + " 快速版");
+    assert.strictEqual(await page.locator("#methods button").count(), 6);
+    const seen = new Set([JSON.stringify(e.picks)]);
+    for (const id of ["croc2", "breakout", "volume", "trend", "strong"]) {
+      const w = E.states[`${name}-${id}`];
+      assert(w.picks.length > 2, `假資料的 ${id} 候選太少`);
+      seen.add(JSON.stringify(w.picks));
+      await page.click(`[data-m='${id}']`);
+      assert.deepStrictEqual(await read(page), w, `${name} ${id}`);
+      const label = await page.textContent(`[data-m='${id}']`);
+      assert.strictEqual(await page.locator("[aria-pressed=true]").textContent(), label);
+      assert.match(await page.textContent("#minfo"), new RegExp(`${label}.*條件:.*缺點:.*回測:.*95% 區間`, "s"));
+      assert.doesNotMatch(await page.textContent("[data-page=pick]"), /undefined|NaN|null/);
+    }
+    assert.strictEqual(seen.size, 6, "假資料要讓六種方法結果都不同");
     await page.reload();
-    assert.deepStrictEqual(await read(page), fast, "快速版的選擇要保留");
-    await page.click("[data-k='3']");
+    assert.deepStrictEqual(await read(page), E.states[name + "-strong"], "選的方法要保留");
+    await page.click("[data-m='croc3']");
     assert.deepStrictEqual(await read(page), e, name + " 切回標準版");
     await go(page, "today");
     assert.match(await page.textContent("#todayout h1"), e.attack ? /^進攻/ : /^防守/);

@@ -44,7 +44,7 @@ table{border-collapse:collapse;font-size:14px;white-space:nowrap;width:100%}
 th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
 tr:last-child td{border-bottom:0}th{color:var(--mute);font-weight:600}
 th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
-.text table{white-space:normal}.text th,.text td{text-align:left;vertical-align:top;min-width:6em}.text td:nth-child(n+3){min-width:14em}.text th:first-child,.text td:first-child{min-width:4.5em}
+.text table{white-space:normal}.text th,.text td{text-align:left;vertical-align:top;min-width:6em}.text td:nth-child(n+3){min-width:14em}#uc td:nth-child(2){min-width:14em}#uc td:nth-child(3){min-width:5em}#mtable td{min-width:6em}#mtable td:nth-child(2){min-width:16em}.text th:first-child,.text td:first-child{min-width:4.5em}
 .tag{display:inline-block;font-size:13px;padding:0 8px;border:1px solid var(--line);border-radius:99px;color:var(--mute);margin-right:6px;white-space:nowrap}
 .tag.ok{border-color:var(--brand);color:var(--brand)}
 .ep{margin:12px 0}.ep ul{padding-left:0;list-style:none;margin:8px 0}.ep li{margin:6px 0}
@@ -61,10 +61,13 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 <section data-page="today"><div id="todayout"></div></section>
 <section data-page="pick" hidden>
 <h1>選股</h1>
-<div class="row"><span>鱷魚口</span><button data-k="3">標準版 3 週</button><button data-k="2">快速版 2 週</button><label>總資金 <input id="cap" type="number" min="0" step="10000"></label></div>
-<p class="small" id="kinfo"></p>
+<div class="row" id="methods" role="group" aria-label="選股方法"></div>
+<div id="minfo"></div>
+<div class="row"><label>總資金 <input id="cap" type="number" min="0" step="10000"></label></div>
 <div id="out"></div>
-<p class="small">候選條件:20 日均成交 5,000 萬元以上、收盤高於月線與前 20 日最高收盤,並且鱷魚口成立。鱷魚口:持股 50 張以下的比例逐週下降,且超過 400 張的比例高於期初。</p>
+<details><summary>六種方法比較</summary><div id="mtable"></div>
+<p class="small">「95% 區間」跨過 0,代表無法確定是真的有效還是運氣。鱷魚口的回測抽樣 436 檔、自 2026-01-19 起;其他方法用全市場、自 2026-03-09 起。期間不同,不能直接排名。</p></details>
+<p class="small">所有方法的共同條件:上市櫃普通股、20 日均成交 5,000 萬元以上、收盤高於月線與前 20 日最高收盤。上車、下車與股數的算法也都相同。</p>
 </section>
 <section data-page="hold" hidden>
 <h1>我的持股</h1>
@@ -115,13 +118,18 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 <tr><td>股癌</td><td>右側進場、不預設停利點</td><td>等突破才買,讓獲利延續。</td></tr>
 <tr><td>贏三富</td><td>鱷魚口、3 天不漲就賣、均線出場</td><td>籌碼從散戶流向大戶時才列入。</td></tr>
 <tr><td>優式資本</td><td>規則先寫死、回測後才採用、不臨時改</td><td>你說的「優勢資本」查無資料,推測是這家量化交易公司。</td></tr></table></div>
-<h3>優式資本的方法,散戶能不能做</h3>
-<div class="s text"><table><tr><th>報導中的方法</th><th>散戶可行性</th><th>這裡怎麼處理</th></tr>
-<tr><td>ETF 折價套利:低於淨值買進,贖回成分股賣出</td><td>不可行</td><td>贖回要大額單位並透過參與券商。不列入。</td></tr>
-<tr><td>高頻交易、三倍槓桿</td><td>不可行</td><td>速度與成本比不過,槓桿會放大虧損。不列入。</td></tr>
-<tr><td>情緒交易:利用市場恐慌</td><td>細節未公開</td><td>自訂「跌深買進」測試,2001 年起沒有優勢,不採用。</td></tr>
-<tr><td>照程式執行,不做人為干預</td><td>可行</td><td>採用。每條規則都先寫明再回測。</td></tr></table></div>
-<p class="small">來源:<a href="https://money.udn.com/money/story/5599/8757029" rel="noopener">經濟日報</a>、<a href="https://www.wealth.com.tw/articles/eebbcea2-e466-4d77-872b-0ba2c60484ef" rel="noopener">財訊</a>,只核對到搜尋摘要。該公司是股癌節目的贊助商;年化報酬 51% 是公司自己提供的數字。</p>
+<h3>優式資本怎麼賺錢,散戶能不能做</h3>
+<p>公開報導能找到的手法共八項。<b>這不是全部</b>:該公司沒有公開完整策略、參數與虧損紀錄。</p>
+<div id="uc" class="s text"><table><tr><th>手法</th><th>報導怎麼說</th><th>散戶可行性</th><th>這裡怎麼處理</th></tr>
+<tr><td>ETF 折溢價套利</td><td>ETF 市價低於淨值時買進,向投信贖回後賣出成分股。報導以 2025 年 4 月關稅暴跌為例。</td><td>不可行</td><td>申購贖回要大額單位,並透過參與券商。可用的部分:買 ETF 前先看折溢價,溢價明顯偏高時不買。</td></tr>
+<tr><td>現貨與期貨價差</td><td>例如台積電股價與期貨出現落差時,同時買低賣高。</td><td>不適用</td><td>要用期貨。而且一次約賺 0.2%,賣股票的證交稅就 0.3%。</td></tr>
+<tr><td>高頻、大量小額交易</td><td>每次只賺一點,靠次數累積,老闆稱為「毛毛雨」。</td><td>不可行</td><td>速度與手續費比不過。</td></tr>
+<tr><td>情緒交易</td><td>用程式讀論壇、新聞與留言,判斷市場是否過度恐慌或樂觀。</td><td>細節未公開</td><td>自訂「跌深買進」測試,2001 年起沒有優勢,不採用。這不等於該公司的做法。</td></tr>
+<tr><td>可轉債與 CBAS</td><td>官網稱國內市占 15% 至 20%,沒有說明怎麼獲利。</td><td>不適用</td><td>不是現股或 ETF,不列入。</td></tr>
+<tr><td>權證、期貨、選擇權</td><td>列為交易商品,沒有公開策略。</td><td>不適用</td><td>不是現股或 ETF,不列入。</td></tr>
+<tr><td>三倍槓桿</td><td>用借款放大上述小利潤。這是放大器,不是獲利來源。</td><td>不建議</td><td>虧損同樣放大三倍。</td></tr>
+<tr><td>因子分析與回測</td><td>用歷史資料找統計優勢,而且要說得出因果。</td><td>可行</td><td>採用:規則先寫死,回測後才用。</td></tr></table></div>
+<p class="small">來源:<a href="https://www.bnext.com.tw/article/83342/uc-capital-bloomberg" rel="noopener">數位時代</a>、<a href="https://money.udn.com/money/story/5599/8757029" rel="noopener">經濟日報</a>、<a href="https://news.nextapple.com/finance/20241027/F7DF3B87D8E4FF1770AF2219ADBE6683" rel="noopener">壹蘋新聞網</a>、<a href="https://www.uccapital.com.tw/zh/about" rel="noopener">官網</a>,只核對到搜尋摘要,沒有讀到原文。「散戶可行性」是本站以只做現股與 ETF 為前提的判斷。年化報酬 51% 是公司自己提供的數字。該公司曾贊助股癌節目。</p>
 <h2>方法實驗室</h2>
 <p>新想法先回測,通過才採用。標準:平均報酬的 95% 信賴區間整段大於 0,而且前後兩段期間都賺錢。<b>目前沒有任何一條通過</b>,「採用」只代表用來執行紀律。</p>
 <div id="lab"></div>
@@ -288,7 +296,42 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
    "ep": 725,
    "title": "EP725 | 🍰",
    "url": "https://player.soundon.fm/p/954689a5-3096-43a4-a80b-7810b219cef3/episodes/819a663c-e784-4af7-9bcb-0f4d80cc5a6b",
-   "date": "2026-12-23T07:30:40+00:00"
+   "date": "2026-12-23T07:30:40+00:00",
+   "model": "gemini-3.8-flash",
+   "summary": "AI基礎模型因缺乏護城河且資本支出龐大，較看好巨頭與垂直整合應用。資安帶動網通升級題材但籌碼過熱需防回檔；若盤勢波動影響生活，應主動降倉以維持心態祥和。",
+   "points": [
+    {
+     "topic": "產業",
+     "text": "基礎模型商算力受制於晶片巨頭且需持續巨資投入，難以維持護城河；未來較看好具生態系的大型巨頭，以及深入垂直領域整合的軟體。",
+     "minute": 2
+    },
+    {
+     "topic": "部位與風險",
+     "text": "對缺乏商業護城河或信仰度低的標的（如AI模型概念股），應設立多道嚴格的移動停利條件，以防跳空大跌時能即時離場保護本金。",
+     "minute": 2
+    },
+    {
+     "topic": "產業",
+     "text": "資安升級帶動CPE設備與網通晶片（如瑞昱、達發）短線暴漲，但此波主因是大盤缺乏多頭標的導致資金過度集中，需提防籌碼不穩定。",
+     "minute": 11
+    },
+    {
+     "topic": "選股",
+     "text": "單一功能型SaaS或純模型廠最易受AI迭代淘汰；具備專業領域知識、軟硬體垂直整合並擁有深厚用戶數據庫的公司才具備競爭力。",
+     "minute": 26
+    },
+    {
+     "topic": "大盤",
+     "text": "海外報告顯示成長股滾動本益比自金融海嘯後首度低於價值股，代表科技股估值已大幅修正，投資人應回歸科技剛需來尋找超跌機會。",
+     "minute": 28
+    },
+    {
+     "topic": "部位與風險",
+     "text": "當股市下跌開始影響日常生活或家庭關係時，代表部位已超過心理負荷，應果斷將持股降至五成甚至兩成，直到內心感到祥和為止。",
+     "minute": 45
+    }
+   ],
+   "ideas": []
   },
   {
    "ep": 724,
@@ -519,7 +562,7 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
    "date": "2026-08-12T07:27:46+00:00"
   }
  ],
- "checked": "2026-12-27T02:04:03+00:00"
+ "checked": "2026-12-27T02:14:09+00:00"
 }
 </script>
 <script id="lab0" type="application/json">{
@@ -528,6 +571,10 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
   {"name": "鱷魚口:標準版(連 3 週)", "from": "贏三富", "status": "採用", "result": "490 筆,平均每筆 +0.49%,區間 -1.37% 至 +2.65%。", "note": "預設規則。沒有證據能賺錢,也沒有贏過大盤。"},
   {"name": "鱷魚口:快速版(連 2 週)", "from": "贏三富規則改短,週數自訂", "status": "採用", "result": "798 筆,平均每筆 +0.53%,區間 -1.01% 至 +2.27%。後半年平均 -0.95%。", "note": "與標準版差不多,但早一週出現、訊號多六成。可在選股頁切換。"},
   {"name": "鱷魚口:只看 1 週", "from": "自訂", "status": "不採用", "result": "1,241 筆,平均每筆 -0.11%,區間 -1.44% 至 +1.18%。", "note": "比籌碼不符合的股票還少 0.24%,沒有篩選效果。"},
+  {"name": "純突破:收盤創 20 日新高", "from": "股癌的右側進場,天數自訂", "status": "可選用", "result": "4,042 筆,平均每筆 +0.24%,區間 -1.23% 至 +1.75%。後半段平均 -0.81%。", "note": "相對大盤 -0.55%。是其他方法的比較基準。"},
+  {"name": "帶量突破:成交金額達 20 日均量 2 倍", "from": "常見技術面做法,倍數自訂", "status": "可選用", "result": "2,926 筆,平均每筆 +0.28%,區間 -1.15% 至 +1.79%。後半段平均 -0.73%。", "note": "只比純突破多 0.03%,幾乎沒有加分。"},
+  {"name": "均線多頭:5 日線 > 月線 > 季線", "from": "常見技術面做法", "status": "可選用", "result": "2,846 筆,平均每筆 +0.47%,區間 -1.13% 至 +2.25%。後半段平均 -1.23%。", "note": "比純突破多 0.23%,區間 -0.27% 至 +0.80%,不顯著。"},
+  {"name": "強勢動能:60 日漲幅前 5%", "from": "動能方法,參數自訂", "status": "可選用", "result": "454 筆,平均每筆 -0.33%,區間 -2.64% 至 +2.28%。", "note": "四種中最差,賠錢時平均賠 8.7%。"},
   {"name": "爛盤強勢股:60 日漲幅前 5% 且突破", "from": "動能方法,參數自訂", "status": "試驗", "result": "85 筆,平均每筆 +0.93%,區間 -4.01% 至 +7.21%。贏同期大盤 5.89%。", "note": "只有 57 個交易日。六組參數中只有這組平均賺錢,很可能是湊巧;拿掉最賺的 5 筆後平均 -3.8%。"},
   {"name": "爛盤跌深買進:低於季線 10%,抱 20 天", "from": "取自優式資本「恐慌時進場」的概念,規則自訂", "status": "不採用", "result": "2001 年起 24 次,平均 +0.37%,區間 -2.78% 至 +3.46%。", "note": "2010 年後 10 次平均 +3.00%,但 2001 至 2009 年 14 次平均 -1.51%。遇到 2008 年會連續虧損。"},
   {"name": "爛盤買反向 ETF(00632R)", "from": "常見避險做法", "status": "不採用", "result": "2014 年起測 5 種順勢規則,累積 -25% 至 -75%。", "note": "每日重設的損耗與來回假訊號吃掉獲利。"},
@@ -562,7 +609,7 @@ try {
     for (const w in BASE.chips) S.chips[w] = {...BASE.chips[w], ...S.chips[w]};
   } else if (saved) {
     for (const w in saved.chips) S.chips[w] = {...saved.chips[w], ...S.chips[w]};
-    S.capital = saved.capital; S.k = saved.k;
+    S.capital = saved.capital; S.m = saved.m; S.k = saved.k;
   }
 } catch { canSave = false; }
 function save() {
@@ -734,15 +781,36 @@ function importChips(text) {
 }
 
 // ---------- 規則 ----------
+// 選股頁的方法。bt 為回測:[筆數, 勝率, 平均每筆, 95% 區間, 相對大盤]
+const METHODS = [
+  {id: "croc3", name: "鱷魚口 3 週", weeks: 3, watch: "籌碼符合、尚未突破", sort: "bchg", from: "贏三富",
+    rule: "持股 50 張以下的比例連 3 週下降,且超過 400 張的比例高於 3 週前。",
+    idea: "散戶在賣、大戶在買,籌碼集中後較容易上漲。", good: "想跟著大戶、可以等的人。", bad: "籌碼每週才公布一次,看到時可能已漲一段。", bt: ["490", "27.8%", "+0.49%", "-1.37% 至 +2.65%", "-0.81%"]},
+  {id: "croc2", name: "鱷魚口 2 週", weeks: 2, watch: "籌碼符合、尚未突破", sort: "bchg", from: "贏三富的規則縮短,週數自訂",
+    rule: "與 3 週版相同,但只看連續 2 週。",
+    idea: "早一週發現籌碼集中。", good: "覺得 3 週版太慢的人。", bad: "條件較鬆,訊號多六成,假訊號也會變多。", bt: ["798", "28.9%", "+0.53%", "-1.01% 至 +2.27%", "-0.78%"]},
+  {id: "breakout", name: "純突破", sort: "value", from: "股癌的右側進場,天數自訂",
+    rule: "收盤創 20 日新高,不看籌碼。",
+    idea: "等股價自己證明轉強才買,不猜底部。", good: "想先看全部強勢股,再自己研究的人。", bad: "名單很長,盤整時常常突破後又跌回。", bt: ["4,042", "28.9%", "+0.24%", "-1.23% 至 +1.75%", "-0.55%"]},
+  {id: "volume", name: "帶量突破", sort: "ratio", from: "常見技術面做法,倍數自訂",
+    rule: "創 20 日新高,且當天成交金額達前 20 日平均的 2 倍以上。",
+    idea: "成交放大代表有較多資金認同這次突破。", good: "想找剛被市場注意到的股票。", bad: "爆量也可能是主力出貨。回測只比純突破多 0.03%,幾乎沒有加分。", bt: ["2,926", "29.8%", "+0.28%", "-1.15% 至 +1.79%", "-0.53%"]},
+  {id: "trend", name: "均線多頭", watch: "均線多頭、尚未突破", sort: "gain", from: "常見技術面做法",
+    rule: "創 20 日新高,且 5 日線高於月線、月線高於季線。",
+    idea: "短、中、長期都在漲,順著已成形的趨勢買。", good: "不想買剛從低檔反彈的股票。", bad: "趨勢反轉時反應慢。回測後半段平均每筆 -1.23%。", bt: ["2,846", "28.1%", "+0.47%", "-1.13% 至 +2.25%", "-0.36%"]},
+  {id: "strong", name: "強勢動能", watch: "漲幅前 5%、尚未突破", sort: "gain", from: "動能方法,參數自訂",
+    rule: "創 20 日新高,且 60 日漲幅在流動性達標的股票中排前 5%。",
+    idea: "最強的股票可能繼續強。", good: "能承受大起大落的人。", bad: "已漲很多,停損距離遠,賠錢時平均賠 8.7%。回測平均是虧損。", bt: ["454", "30.6%", "-0.33%", "-2.64% 至 +2.28%", "-0.17%"]},
+];
 const tick = p => p < 10 ? .01 : p < 50 ? .05 : p < 100 ? .1 : p < 500 ? .5 : p < 1000 ? 1 : 5;
 const tickDown = p => +(Math.floor(p / tick(p) + 1e-6) * tick(p)).toFixed(2);
 const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
 function compute() {
   const n = S.days.length, ma = avg(S.idx.slice(-20)), bull = S.idx.at(-1) > ma,
     season = S.hist.length >= 60 ? avg(S.hist.slice(-60).map(x => x[1])) : null, attack = season !== null && S.idx.at(-1) > season;
-  const K = S.k === 2 ? 2 : 3, weeks = Object.keys(S.chips).sort().slice(-K - 1), otcEnd = S.days.indexOf(S.otcDay) + 1;
-  const out = {day: S.days.at(-1), index: S.idx.at(-1), ma, bull, season, attack, weeks, K, strong: n > 60 ? [] : null, picks: [], watch: [], unknown: [], liquid: 0};
-  const capital = S.capital ?? 1e6, rank = [];
+  const M = METHODS.find(m => m.id === (S.m || (S.k === 2 ? "croc2" : "croc3"))) || METHODS[0], K = M.weeks || 3, all4 = Object.keys(S.chips).sort().slice(-4), weeks = all4.slice(-K - 1), otcEnd = S.days.indexOf(S.otcDay) + 1;
+  const out = {day: S.days.at(-1), index: S.idx.at(-1), ma, bull, season, attack, weeks, K, method: M.id, strong: n > 60 ? [] : null, picks: [], watch: [], unknown: [], liquid: 0};
+  const capital = S.capital ?? 1e6, rank = [], rows = [];
   for (const code in S.q) {
     const [name, mkt, C, V] = S.q[code], end = mkt === "O" ? otcEnd : n;
     if (end < 21) continue;
@@ -756,23 +824,32 @@ function compute() {
     const row = {code, name, otc: mkt === "O", close, low, high, trim: tickDown(avg(c.slice(-5))), stop, loss: stop / high - 1,
       value: avg(v) / 1e4, jump: c.some((x, i) => i && Math.abs(x / c[i - 1] - 1) > .105)};
     const way = close < low ? "尚未突破" : close <= high ? "區間內可買" : "已超過,等拉回";
-    // 爛盤強勢股:61 天都有成交、沒有除權息跳動,60 日漲幅前 5% 且今天突破。試單只用 1/4 資金規模
+    const vol = V.slice(end - 21, end), usual = vol.includes(null) ? 0 : avg(vol.slice(0, 20));
+    row.ratio = usual ? vol[20] / usual : null;
+    const shares = attack ? size(capital, bull ? .01 : .005) : 0;
+    Object.assign(row, {breakout, shares, first: Math.floor(shares / 3), action: breakout && !attack ? "防守,只觀察" : way,
+      gain: null, fit: {breakout: true, volume: row.ratio !== null && row.ratio >= 2}});
+    rows.push(row);
+    // 60 日漲幅與均線多頭:61 天都有成交、沒有除權息跳動才算
     const p = end > 60 ? C.slice(end - 61, end) : [];
     if (p.length === 61 && !p.some((x, i) => x == null || i && Math.abs(x / p[i - 1] - 1) > .105)) {
-      const shares = attack ? 0 : size(capital * .25, .01);
-      rank.push({...row, gain: p[60] / p[0] - 1, breakout, shares, first: Math.floor(shares / 3), action: way});
+      row.gain = p[60] / p[0] - 1;
+      row.fit.trend = avg(p.slice(-5)) > avg(p.slice(-20)) && avg(p.slice(-20)) > avg(p.slice(-60));
+      const trial = attack ? 0 : size(capital * .25, .01);
+      rank.push([row, {...row, shares: trial, first: Math.floor(trial / 3), action: way}]);
     }
-    const w = weeks.map(k => S.chips[k][code]);
-    if (w.length <= K || w.some(x => !x)) { if (breakout) out.unknown.push(code + " " + name); continue; }
-    if (!(w.every((x, i) => !i || x[0] < w[i - 1][0] - 1e-9) && w[K][1] > w[0][1] + 1e-9)) continue;
-    const shares = attack ? size(capital, bull ? .01 : .005) : 0;
-    (breakout ? out.picks : out.watch).push({...row, shares, first: Math.floor(shares / 3),
-      retail: w[K][0], rchg: w[K][0] - w[0][0], big: w[K][1], bchg: w[K][1] - w[0][1],
-      action: breakout && !attack ? "防守,只觀察" : way});
+    for (const k of [3, 2]) {
+      const w = all4.slice(-k - 1).map(x => S.chips[x][code]);
+      if (w.length <= k || w.some(x => !x)) { if (k === K && M.weeks && breakout) out.unknown.push(code + " " + name); continue; }
+      row.fit["croc" + k] = w.every((x, i) => !i || x[0] < w[i - 1][0] - 1e-9) && w[k][1] > w[0][1] + 1e-9;
+      if (k === K) Object.assign(row, {retail: w[k][0], rchg: w[k][0] - w[0][0], big: w[k][1], bchg: w[k][1] - w[0][1]});
+    }
   }
-  rank.sort((a, b) => b.gain - a.gain || (a.code < b.code ? -1 : 1));
-  if (out.strong) out.strong = rank.filter((r, i) => i / rank.length < .05 && r.breakout);
-  for (const k of ["picks", "watch"]) out[k].sort((a, b) => b.bchg - a.bchg);
+  rank.sort(([a], [b]) => b.gain - a.gain || (a.code < b.code ? -1 : 1));
+  rank.forEach(([x], i) => { x.fit.strong = i / rank.length < .05; });
+  if (out.strong) out.strong = rank.filter(([x]) => x.fit.strong && x.breakout).map(x => x[1]);
+  for (const x of rows) if (x.fit[M.id]) { if (x.breakout) out.picks.push(x); else if (M.watch) out.watch.push(x); }
+  for (const k of ["picks", "watch"]) out[k].sort((a, b) => b[M.sort] - a[M.sort]);
   return out;
 }
 
@@ -913,7 +990,9 @@ const HEAD = [["代號", r => r.code], ["名稱", r => r.name], ["收盤", r => 
   ["股數上限", r => r.shares], ["第一筆", r => r.first]];
 const TAIL = [["日均成交(億)", r => f2(r.value)], ["備註", r => r.jump ? "近期有除權息/減資,均線失真" : ""]];
 const CHIP = [...HEAD, ["散戶%", r => f2(r.retail)], ["散戶變化", r => sg(r.rchg)], ["大戶%", r => f2(r.big)], ["大戶變化", r => sg(r.bchg)], ...TAIL];
-const STRONG = [...HEAD, ["60日漲幅", r => (r.gain * 100).toFixed(0) + "%"], ...TAIL];
+const GAIN = ["60日漲幅", r => r.gain === null ? "-" : (r.gain * 100).toFixed(0) + "%"], STRONG = [...HEAD, GAIN, ...TAIL];
+const ALSO = ["同時符合", r => METHODS.filter(m => m.id !== window.result.method && m.id !== "breakout" && r.fit[m.id]).map(m => m.name).join("、") || "-"];
+const colsOf = m => [...HEAD.slice(0, 4), ALSO, ...HEAD.slice(4), ...(m.weeks ? CHIP.slice(HEAD.length, HEAD.length + 4) : [GAIN, ["量比", r => r.ratio === null ? "-" : r.ratio.toFixed(1)]]), ...TAIL];
 function table(rows, cols = CHIP) {
   if (!rows.length) return "<p>沒有符合的股票。</p>";
   return `<div class="s"><table><tr>${cols.map(c => `<th>${c[0]}</th>`).join("")}</tr>` +
@@ -958,7 +1037,7 @@ function renderToday(r, now) {
   todo.push(r.attack ? `有 <a href="#pick">${can.length} 檔候選</a>在買進區間內。寫得出理由才買。` : '不買新股票,保留現金。可看<a href="#bear">爛盤頁</a>的試驗名單。');
   $("todayout").innerHTML = `<h1>${state[0]}:${state[1]}</h1><p class="lead">股價日期 ${r.day}</p>
     <div class="grid">${card("加權指數", int(r.index), `月線 ${int(r.ma)}`)}${card("與季線距離", r.season ? sg(gap(r)) + "%" : "-", r.season ? `季線 ${int(r.season)}` : "資料不足", r.season ? r.attack ? "up" : "down" : "")}
-    ${card("候選股票", now(r.picks).length, r.attack ? `區間內可買 ${can.length} 檔` : "防守中,只觀察")}${card("持股要動作", act.length, `共 ${lots.filter(h => h.n).length} 筆`, act.length ? "act" : "")}</div>
+    ${card("候選股票", now(r.picks).length, METHODS.find(m => m.id === r.method).name + (r.attack ? `,可買 ${can.length} 檔` : ",只觀察"))}${card("持股要動作", act.length, `共 ${lots.filter(h => h.n).length} 筆`, act.length ? "act" : "")}</div>
     <h2>今天做什麼</h2><ol>${todo.map(t => `<li>${t}</li>`).join("")}</ol>
     <h2>大盤與季線</h2><div class="card" id="chart"></div>`;
   chart($("chart"));
@@ -1022,14 +1101,20 @@ function render() {
   if (framed) warn.push("網頁開在預覽視窗裡,更新與儲存可能被擋。請下載檔案,用 Chrome 或 Edge 開啟。");
   if (!canSave) warn.push("這個瀏覽器不允許儲存,關閉網頁後更新過的資料會消失。");
   $("warn").innerHTML = warn.map(w => `<p class="warn">${esc(w)}</p>`).join("");
-  for (const b of document.querySelectorAll("[data-k]")) b.setAttribute("aria-pressed", +b.dataset.k === r.K);
-  $("kinfo").textContent = (r.K === 2 ? "快速版早一週出現、訊號較多。回測 798 筆,平均每筆 +0.53%,區間 -1.01% 至 +2.27%。" : "標準版較嚴格。回測 490 筆,平均每筆 +0.49%,區間 -1.37% 至 +2.65%。") + "兩版都沒有證據能賺錢。";
+  const M = METHODS.find(m => m.id === r.method), cols = colsOf(M);
+  $("methods").innerHTML = METHODS.map(m => `<button data-m="${m.id}" aria-pressed="${m === M}">${m.name}</button>`).join("");
+  $("minfo").innerHTML = `<div class="card"><h2 style="margin-top:0">${M.name} <span class="tag">${M.from}</span></h2><p><b>條件:</b>${M.rule}</p><p><b>想法:</b>${M.idea}</p>
+    <p><b>適合:</b>${M.good}</p><p><b>缺點:</b>${M.bad}</p>
+    <p><b>回測:</b>${M.bt[0]} 筆,勝率 ${M.bt[1]},平均每筆 ${M.bt[2]}(95% 區間 ${M.bt[3]}),相對大盤 ${M.bt[4]}。<b>沒有證據能賺錢。</b></p></div>`;
+  $("mtable").innerHTML = `<div class="s text"><table><tr>${["方法", "條件", "回測筆數", "勝率", "平均每筆", "95% 區間", "相對大盤"].map(x => `<th>${x}</th>`).join("")}</tr>${METHODS.map(m =>
+    `<tr>${[m.name, m.rule, ...m.bt].map(x => `<td>${x}</td>`).join("")}</tr>`).join("")}</table></div>`;
   let h = `<p>股價日期 <b>${r.day}</b>。<b>${!r.attack ? "防守(大盤在季線下,空手等,不給買進股數)" : r.bull ? "進攻(大盤在季線與月線上)" : "進攻但減半(大盤在季線上、月線下)"}</b>。
     籌碼期間 ${r.weeks[0] || "無"} 至 ${r.weeks.at(-1) || "無"}。流動性達標 ${r.liquid} 檔。</p>`;
-  h += `<h2>${r.attack ? "候選" : "防守中,只觀察不買"}:籌碼與突破都符合(${now(r.picks).length})</h2>` + table(now(r.picks));
+  h += `<h2>${r.attack ? "候選" : "防守中,只觀察不買"}:${M.name}(${now(r.picks).length})</h2>` + table(now(r.picks), cols);
   if (r.unknown.length) h += `<details><summary>已突破但籌碼資料不全,未判斷(${r.unknown.length})</summary><p>${esc(r.unknown.join("、"))}</p></details>`;
-  if (stale) h += `<h2>上櫃候選:股價停在 ${S.otcDay},請下載並匯入上櫃股價檔</h2>` + table(r.picks.filter(x => x.otc));
-  h += `<h2>觀察:籌碼符合、尚未突破(${now(r.watch).length})</h2><p class="small">只涵蓋已有 ${r.K + 1} 週籌碼資料的股票。每週匯入,資料會逐步補齊。</p>` + table(now(r.watch));
+  if (stale) h += `<h2>上櫃候選:股價停在 ${S.otcDay},請下載並匯入上櫃股價檔</h2>` + table(r.picks.filter(x => x.otc), cols);
+  if (M.watch) h += `<h2>觀察:${M.watch}(${now(r.watch).length})</h2>` + (M.weeks ? `<p class="small">只涵蓋已有 ${r.K + 1} 週籌碼資料的股票。每週匯入,資料會逐步補齊。</p>` : "") +
+    (r.strong || M.weeks ? table(now(r.watch), cols) : "<p>股價歷史不足 61 天,無法計算。</p>");
   $("out").innerHTML = h;
   renderHold(); renderLinks(); renderToday(r, now); renderBear(r, now);
 }
@@ -1044,7 +1129,12 @@ function route() {
   scrollTo(0, 0);
 }
 addEventListener("hashchange", route);
-for (const b of document.querySelectorAll("[data-k]")) b.onclick = () => { S.k = +b.dataset.k; save(); render(); };
+$("methods").onclick = e => {
+  const id = e.target.dataset.m;
+  if (!id) return;
+  S.m = id; save(); render();
+  document.querySelector(`[data-m="${id}"]`).focus();     // 按鈕重畫後保留鍵盤焦點
+};
 $("cap").value = S.capital ?? 1e6;
 $("cap").oninput = e => { const v = +e.target.value; if (v > 0) { S.capital = v; save(); render(); } };
 $("go").onclick = update;

@@ -120,11 +120,13 @@ def parse_feed(data):
 def call(url, data, headers):
     headers = {"x-goog-api-key": os.environ.get("GEMINI_API_KEY", "proxy"), **headers}
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=600) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=240) as r:
             return r.headers, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
-        kind = Busy if e.code in (404, 429, 500, 503) else RuntimeError
+        kind = Busy if e.code in (404, 429, 500, 502, 503, 504) else RuntimeError
         raise kind(f"Gemini 回應 {e.code}:{e.read()[:200].decode('utf-8', 'replace')}") from None
+    except OSError as e:        # 逾時或斷線
+        raise Busy(f"Gemini 連線失敗:{e}") from None
 
 
 def check_summary(d):

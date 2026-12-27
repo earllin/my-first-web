@@ -33,6 +33,7 @@ SEASON_DAYS = 60    # 季線:大盤在季線下只觀察、不買
 CHIP_WEEKS = 3      # 散戶連續減少週數
 FAST_WEEKS = 2      # 快速版鱷魚口的週數
 STRONG_DAYS, STRONG_TOP = 60, 0.05  # 爛盤強勢股:60 日漲幅前 5%
+VOLUME_X = 2        # 帶量突破:當天成交金額至少為前 20 日平均的倍數
 TRIAL = 0.25        # 爛盤試單:風險與單檔上限都只用平常的 1/4
 RETAIL = range(1, 9)    # 集保分級 1-8:50 張以下
 BIG = range(12, 16)     # 集保分級 12-15:超過 400 張
@@ -375,7 +376,9 @@ def price_stats(db, last_day, min_value):
         prev_high = max(close[-HIGH_DAYS - 1:-1])
         # 台股單日漲跌幅上限 10%,超過代表除權息、減資或分割,均線會失真
         jump = any(abs(b / a - 1) > 0.105 for a, b in zip(close, close[1:]))
-        out[code] = {"code": code, "name": rows[-1][1], "close": close[-1], "ma20": ma, "ma5": sum(close[-5:]) / 5,
+        traded = [r[4] for r in rows[-21:]]
+        ratio = None if None in traded or not sum(traded[:-1]) else traded[-1] / (sum(traded[:-1]) / 20)
+        out[code] = {"code": code, "ratio": ratio, "name": rows[-1][1], "close": close[-1], "ma20": ma, "ma5": sum(close[-5:]) / 5,
                      "prev_high": prev_high, "value": value, "jump": jump,
                      "breakout": close[-1] > ma and close[-1] > prev_high}
     return out
@@ -425,8 +428,8 @@ def position(close, stop, capital, risk):
     return shares, shares // 3
 
 
-def strong(db, stats, market, capital, risk):
-    """爛盤強勢股(試驗):60 日漲幅在流動性達標股票中排前 5%,且今天突破。資料不足 61 天回傳 None。"""
+def momentum(db, stats):
+    """60 日漲幅排名 -> {代號: (漲幅, 排名比例, 是否均線多頭)}。資料不足 61 天回傳 None。"""
     days = [r[0] for r in db.execute("select day from days where idx is not null order by day desc limit ?",
                                      (STRONG_DAYS + 1,))][::-1]
     if len(days) <= STRONG_DAYS:
@@ -439,16 +442,53 @@ def strong(db, stats, market, capital, risk):
         c = series.get(code, [])
         # 需要 61 天都有成交,而且沒有除權息、減資或分割造成的跳動
         if len(c) == len(days) and not any(abs(b / a - 1) > 0.105 for a, b in zip(c, c[1:])):
-            rank.append((c[-1] / c[0] - 1, code))
+            avg = [sum(c[-n:]) / n for n in (5, 20, 60)]
+            rank.append((c[-1] / c[0] - 1, code, avg[0] > avg[1] > avg[2]))
     rank.sort(key=lambda x: (-x[0], x[1]))
+    return {code: (gain, k / len(rank), trend) for k, (gain, code, trend) in enumerate(rank)}
+
+
+def strong(db, stats, market, capital, risk):
+    """爛盤強勢股(試驗):60 日漲幅前 5% 且今天突破,只用平常 1/4 的規模。資料不足回傳 None。"""
+    rank = momentum(db, stats)
+    if rank is None:
+        return None
     out = []
-    for k, (gain, code) in enumerate(rank):
-        if k / len(rank) < STRONG_TOP and stats[code]["breakout"]:
+    for code, (gain, k, _) in rank.items():
+        if k < STRONG_TOP and stats[code]["breakout"]:
             r = {**stats[code], **trade_prices(stats[code]), "gain": gain}
             r["shares"], r["first"] = (0, 0) if market["attack"] else position(
                 r["buy_high"], r["stop"], capital * TRIAL, risk)
             out.append(r)
     return out
+
+
+def screen_by(db, stats, method, market, capital, risk):
+    """不看籌碼的方法:breakout 純突破、volume 帶量突破、trend 均線多頭、strong 強勢動能。
+
+    回傳 (候選, 觀察)。純突破與帶量突破沒有觀察名單。
+    """
+    rank = momentum(db, stats) or {}
+    picks, watch = [], []
+    for code, x in stats.items():
+        gain, k, trend = rank.get(code, (None, 1, False))
+        fit = {"breakout": True, "volume": x["ratio"] is not None and x["ratio"] >= VOLUME_X,
+               "trend": trend, "strong": k < STRONG_TOP}[method]
+        if not fit or not x["breakout"] and method in ("breakout", "volume"):
+            continue
+        r = {**x, **trade_prices(x), "gain": gain}
+        size(r, market, capital, risk)
+        (picks if x["breakout"] else watch).append(r)
+    return picks, watch
+
+
+def size(r, market, capital, risk):
+    """以買進上限估算,確保買在區間內任何價位都不超過風險額度;大盤在月線下時減半,季線下為 0。"""
+    r["shares"], r["first"] = position(r["buy_high"], r["stop"], capital, risk if market["bull"] else risk / 2)
+    if not market["attack"]:
+        r["shares"] = r["first"] = 0
+        if r["breakout"]:
+            r["action"] = "防守,只觀察"
 
 
 def screen(db, stats, weeks, market, capital, risk):
@@ -461,13 +501,7 @@ def screen(db, stats, weeks, market, capital, risk):
             continue
         if c["ok"]:
             r = {**s, **c, **trade_prices(s)}
-            # 以買進上限估算,確保買在區間內任何價位都不超過風險額度;大盤在月線下時,部位減半
-            r["shares"], r["first"] = position(r["buy_high"], r["stop"], capital,
-                                               risk if market["bull"] else risk / 2)
-            if not market["attack"]:
-                r["shares"] = r["first"] = 0
-                if s["breakout"]:
-                    r["action"] = "防守,只觀察"
+            size(r, market, capital, risk)
             (picks if s["breakout"] else watch).append(r)
     for x in (picks, watch):
         x.sort(key=lambda r: -r["big_chg"])
