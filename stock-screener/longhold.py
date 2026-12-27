@@ -707,23 +707,31 @@ def etf():
 
 
 def premium():
+    """每檔查一次並存檔。證交所拒絕時立刻停止,改天再執行會從還沒拿到的接續。"""
     import json
     import time
     import urllib.parse
     import urllib.request
     from datetime import date
-    data, c = {}, s.Client(3)
-    today = date.today()
+    db = sqlite3.connect(s.HERE / "long-bench.sqlite")
+    db.execute("create table if not exists premium(code text, day text, gap real, primary key(code, day))")
+    today, data, c = date.today(), {}, s.Client(3)
     for code in (k for v in POOL.values() for k in v):
-        q = urllib.parse.urlencode({"id": code, "startDate": f"{today.year - 3}/{today:%m/%d}", "endDate": f"{today:%Y/%m/%d}", "type": "fundPric"})
-        req = urllib.request.Request("https://www.twse.com.tw/zh/ETFortune/ajaxEtfInfoChart", q.encode(), {"User-Agent": "Mozilla/5.0"})
-        got = json.load(urllib.request.urlopen(req, timeout=30))["atmps"]
-        gap = {r["date"].replace("/", "-"): float(r["count"]) for r in got if r["count"] not in (None, "")}
-        px = {d: v for d, v in e.history(c, f"{code}.TW").items() if d >= min(gap)}
-        data[code] = gap, px
+        if not db.execute("select 1 from premium where code=?", (code,)).fetchone():
+            q = urllib.parse.urlencode({"id": code, "startDate": f"{today.year - 3}/{today:%m/%d}", "endDate": f"{today:%Y/%m/%d}", "type": "fundPric"})
+            req = urllib.request.Request("https://www.twse.com.tw/zh/ETFortune/ajaxEtfInfoChart", q.encode(), {"User-Agent": "Mozilla/5.0"})
+            try:
+                got = json.load(urllib.request.urlopen(req, timeout=30))["atmps"]
+            except OSError as err:
+                sys.exit(f"{code} 查詢被拒({err}),已停止。已取得的會保留,改天再執行。")
+            db.executemany("insert into premium values(?,?,?)", [(code, r["date"].replace("/", "-"), float(r["count"])) for r in got if r["count"] not in (None, "")])
+            db.commit()
+            time.sleep(5)
+    for code in (k for v in POOL.values() for k in v):
+        gap = dict(db.execute("select day, gap from premium where code=?", (code,)))
+        data[code] = gap, {d: v for d, v in e.history(c, f"{code}.TW").items() if d >= min(gap)}
         v = sorted(gap.values())
-        print(f"{code}: {len(gap)} 天,{min(gap)} 起,折溢價 {v[0]:.2f}% 至 {v[-1]:.2f}%,中位 {st.median(v):.2f}%;缺股價 {len(set(gap) - set(px))} 天", flush=True)
-        time.sleep(3)
+        print(f"{code}: {len(gap)} 天,{min(gap)} 起,折溢價 {v[0]:.2f}% 至 {v[-1]:.2f}%,中位 {st.median(v):.2f}%;缺股價 {len(set(gap) - set(data[code][1]))} 天")
     premium_report(data)
 
 

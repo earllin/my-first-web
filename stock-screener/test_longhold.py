@@ -24,12 +24,15 @@ def panel(n=700, cut=None, codes=60, seed=5):
 class Longhold(unittest.TestCase):
     def test_no_lookahead(self):
         """刪掉未來資料,過去每天的買賣決定與淨值都不能改變。"""
-        full, cut = panel(), panel(cut=600)
+        full, cuts = panel(), [panel(cut=k) for k in (560, 580, 600, 601, 602, 603)]
         for name, make in {**h.STOCK, **h.TIMING, "隨機": lambda P, C: h.shuffle(P, 1)}.items():
-            a, z = (h.run(P, make(P, P.codes), 252) for P in (full, cut))
-            for x, y in zip(a.nav[:len(z.nav) - 1], z.nav):
-                self.assertAlmostEqual(x, y, msg=name)
-            self.assertEqual([t for t in a.trades if t[2] < 599], [t for t in z.trades if t[2] < 599], name)
+            a = h.run(full, make(full, full.codes), 252)
+            for P in cuts:          # 要比到最後一天,才抓得到只偷看隔天一天的錯
+                z = h.run(P, make(P, P.codes), 252)
+                for x, y in zip(a.nav, z.nav):
+                    self.assertAlmostEqual(x, y, msg=name)
+                self.assertEqual([t for t in a.trades if t[2] < P.n], z.trades, name)
+        cut = cuts[2]
         for name, rule in h.EXITS.items():
             for c in full.codes[:20]:
                 for i in range(252, 400, 30):

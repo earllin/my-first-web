@@ -654,7 +654,7 @@ function renderToday(r, now) {
   const todo = [];
   if (act.length) todo.push(`先處理 <a href="#hold">${act.length} 筆持股</a>:${act.map(h => esc(`${h.code} ${h.state}`)).join(";")}。`);
   else todo.push(lots.some(h => h.n) ? "持股沒有需要動作的。" : '還沒有持股。買進後到<a href="#hold">持股頁</a>記錄,每天會告訴你續抱或下車。');
-  todo.push(wait ? '先更新或補齊股價。現在看到的名單是歷史訊號,不能拿來買。' : !r.attack ? '不買新股票,保留現金。大盤在季線下,測過的方法都沒有正期望值。' : M.passed ? `有 <a href="#pick">${can.length} 檔候選</a>在買進區間內。寫得出理由才買。`
+  todo.push(wait ? '先更新或補齊股價。現在看到的名單是歷史訊號,不能拿來買。' : !r.attack ? '不買新股票,保留現金。大盤在季線下,測過的方法沒有一種被證明能賺錢。' : M.passed ? `有 <a href="#pick">${can.length} 檔候選</a>在買進區間內。寫得出理由才買。`
     : `個股預設保留現金。有 <a href="#pick">${can.length} 檔研究候選</a>可以紙上追蹤,但沒有方法通過驗證。`);
   todo.push('<a href="#etf">ETF</a> 定期定額照常扣款,不看季線。');
   $("todayout").innerHTML = `<h1>${wait ? "先更新股價" : M.passed && r.attack ? "可以照規則買" : "個股先保留現金"}</h1><p class="lead">大盤${state[0]}:${state[1]}。股價日期 ${r.day}。${r.behind > 1 ? `<b>僅供觀察:落後 ${r.behind} 個交易日,不提供股數</b>` : r.behind ? "<b>歷史訊號:落後 1 個交易日,不提供股數</b>" : r.holes.length ? "<b>行情有缺:暫停股數</b>" : "資料已是最新"}</p>

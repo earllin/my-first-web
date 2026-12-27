@@ -118,6 +118,8 @@ python screener.py --serve --capital 1000000
 
 重現:`python backtest.py yahoo --market T`、`chips --market T`(上櫃改 `O`),再執行 `report`。
 
+第三階段研究(出場規則、低換手策略、ETF 配置)用 `longhold.py`,規則與門檻見 `RESEARCH_PLAN.md`。
+
 第二階段研究(相對強勢、族群、避險、鱷魚口變化型)的重現指令寫在 `research.py` 開頭,結果見 `../CODEX_REVIEW.md`。全部未通過,沒有加入選股規則。
 
 ## 限制
