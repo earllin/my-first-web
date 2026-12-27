@@ -31,6 +31,9 @@ HIGH_DAYS = 20      # 收盤需高於前 N 日最高收盤
 MA_DAYS = 20        # 月線
 SEASON_DAYS = 60    # 季線:大盤在季線下只觀察、不買
 CHIP_WEEKS = 3      # 散戶連續減少週數
+FAST_WEEKS = 2      # 快速版鱷魚口的週數
+STRONG_DAYS, STRONG_TOP = 60, 0.05  # 爛盤強勢股:60 日漲幅前 5%
+TRIAL = 0.25        # 爛盤試單:風險與單檔上限都只用平常的 1/4
 RETAIL = range(1, 9)    # 集保分級 1-8:50 張以下
 BIG = range(12, 16)     # 集保分級 12-15:超過 400 張
 CHASE = 0.05            # 買進上限:突破價再加 5%,超過不追
@@ -422,6 +425,32 @@ def position(close, stop, capital, risk):
     return shares, shares // 3
 
 
+def strong(db, stats, market, capital, risk):
+    """爛盤強勢股(試驗):60 日漲幅在流動性達標股票中排前 5%,且今天突破。資料不足 61 天回傳 None。"""
+    days = [r[0] for r in db.execute("select day from days where idx is not null order by day desc limit ?",
+                                     (STRONG_DAYS + 1,))][::-1]
+    if len(days) <= STRONG_DAYS:
+        return None
+    series = {}
+    for code, close in db.execute("select code, close from quotes where day>=? order by day", (days[0],)):
+        series.setdefault(code, []).append(close)
+    rank = []
+    for code in stats:
+        c = series.get(code, [])
+        # 需要 61 天都有成交,而且沒有除權息、減資或分割造成的跳動
+        if len(c) == len(days) and not any(abs(b / a - 1) > 0.105 for a, b in zip(c, c[1:])):
+            rank.append((c[-1] / c[0] - 1, code))
+    rank.sort(key=lambda x: (-x[0], x[1]))
+    out = []
+    for k, (gain, code) in enumerate(rank):
+        if k / len(rank) < STRONG_TOP and stats[code]["breakout"]:
+            r = {**stats[code], **trade_prices(stats[code]), "gain": gain}
+            r["shares"], r["first"] = (0, 0) if market["attack"] else position(
+                r["buy_high"], r["stop"], capital * TRIAL, risk)
+            out.append(r)
+    return out
+
+
 def screen(db, stats, weeks, market, capital, risk):
     picks, watch, unknown = [], [], []
     for code, s in stats.items():
@@ -452,8 +481,8 @@ COLUMNS = [("代號", "code", "{}"), ("名稱", "name", "{}"), ("收盤", "close
            ("獲利後減碼(5日線)", "trim", "{:.2f}"), ("全部下車(月線)", "stop", "{:.2f}"),
            ("到下車價跌幅", "loss", "{:.1%}"),
            ("股數上限", "shares", "{}"), ("第一筆", "first", "{}"),
-           ("散戶%", "retail", "{:.2f}"), ("散戶3週變化", "retail_chg", "{:+.2f}"),
-           ("大戶%", "big", "{:.2f}"), ("大戶3週變化", "big_chg", "{:+.2f}"),
+           ("散戶%", "retail", "{:.2f}"), ("散戶變化", "retail_chg", "{:+.2f}"),
+           ("大戶%", "big", "{:.2f}"), ("大戶變化", "big_chg", "{:+.2f}"),
            ("日均成交(億)", "value", "{:.2f}"), ("備註", "jump", "{}")]
 
 
@@ -512,7 +541,7 @@ th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
 流動性達標 {stats_n} 檔。籌碼期間 {weeks[0]} 至 {weeks[-1]}。</p>
 <h2>{title}({len(picks)})</h2>{table(picks, True)}{note}
 <h2>觀察:籌碼符合、尚未突破({len(watch)})</h2>
-<p>只涵蓋已有 {CHIP_WEEKS + 1} 週集保資料的股票;每週執行一次,累積 {CHIP_WEEKS + 1} 週後涵蓋全市場。</p>
+<p>只涵蓋已有 {len(weeks)} 週集保資料的股票;每週執行一次,累積 {len(weeks)} 週後涵蓋全市場。</p>
 {table(watch, False)}
 <h2>價格怎麼用</h2><ul>
 <li>上車:股價在「上車起」到「上車上限」之間才買,超過上限不追。</li>
@@ -544,6 +573,8 @@ def run(a, log=print):
         log(f"2/3 更新集保籌碼(突破 {len(breakout)} 檔)")
         weeks = update_chips(db, client, breakout, log)
         log("3/3 篩選")
+        if a.fast:
+            weeks = weeks[-(FAST_WEEKS + 1):]
         picks, watch, unknown = screen(db, stats, weeks, market, a.capital, a.risk)
         base = write_reports(a.out, market, weeks, picks, watch, unknown, len(stats))
     finally:
@@ -704,6 +735,7 @@ def main():
     p.add_argument("--port", type=number(1, 65535, int), default=8765, help="網頁埠號(預設 8765)")
     p.add_argument("--capital", type=number(1), default=1_000_000, help="總資金(預設 100 萬)")
     p.add_argument("--risk", type=number(0.0001, 1), default=0.01, help="單筆最大虧損比例(預設 0.01)")
+    p.add_argument("--fast", action="store_true", help="快速版鱷魚口:只看連續 2 週(預設 3 週)")
     p.add_argument("--min-value", type=number(0), default=5e7, help="20 日均成交金額下限(預設 5000 萬)")
     p.add_argument("--delay", type=number(0), default=3, help="每次連線間隔秒數(預設 3,太短會被封鎖)")
     p.add_argument("--db", type=Path, default=HERE / "cache.sqlite")

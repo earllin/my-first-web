@@ -9,8 +9,10 @@ import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import backtest as b
+import gooaye as g
 import screener as s
 
 WEEKS = ["20261127", "20261204", "20261211", "20261218"]
@@ -77,6 +79,22 @@ class Rules(unittest.TestCase):
         self.assertFalse(s.crocodile(self.db, "2", WEEKS)["ok"])
         self.assertFalse(s.crocodile(self.db, "3", WEEKS)["ok"])
         self.assertIsNone(s.crocodile(self.db, "4", WEEKS))
+
+    def test_fast_crocodile_and_strong(self):
+        self.chips("1", [28, 29, 28, 27], [50, 51, 51, 52])
+        self.assertFalse(s.crocodile(self.db, "1", WEEKS)["ok"])
+        self.assertTrue(s.crocodile(self.db, "1", WEEKS[-3:])["ok"])
+        for k in range(20):     # 1000 漲最多;1001 次之但沒突破前 5%
+            self.prices(str(1000 + k), [100 * (1 + (20 - k) / 2000) ** i for i in range(61)])
+        last, bear = "2026-03-02", {"attack": False, "bull": False}
+        st = s.price_stats(self.db, last, 0)
+        r = s.strong(self.db, st, bear, 1e6, .01)
+        self.assertEqual([x["code"] for x in r], ["1000"])
+        full = s.position(r[0]["buy_high"], r[0]["stop"], 1e6, .01)[0]
+        self.assertAlmostEqual(r[0]["shares"], full / 4, delta=1)
+        self.assertEqual(s.strong(self.db, st, {"attack": True}, 1e6, .01)[0]["shares"], 0)
+        self.db.execute("delete from days where day='2026-01-01'")
+        self.assertIsNone(s.strong(self.db, st, bear, 1e6, .01))
 
     def test_position(self):
         self.assertEqual(s.position(100, 92, 1e6, .01), (1250, 416))
@@ -156,6 +174,58 @@ class Backtest(unittest.TestCase):
         self.assertTrue(b.chip_ok(good.get, weeks, "2026-01-30"))    # 當天的資料還沒公布
         self.assertFalse(b.chip_ok(good.get, weeks, "2026-02-02"))
         self.assertIsNone(b.chip_ok(good.get, weeks, "2026-01-23"))
+
+
+class Gooaye(unittest.TestCase):
+    PAGE = ('<div data-post="Gooaye/7"><div class="x js-message_text" dir="auto">看法<br/>&lt;b&gt; https://a.test/x</div>'
+            '<time datetime="2026-12-24T10:00:00+00:00"></time></div>'
+            '<div data-post="Gooaye/8"><time datetime="2026-12-24T10:00:00+00:00"></time></div>'
+            '<div data-post="Gooaye/9"><div class="js-message_text">本集由某某贊助播出</div><time datetime="2026-12-24T10:00:00+00:00"></time></div>')
+    FEED = ('<rss><channel><item><title>EP7 | x</title><pubDate>Sat, 26 Dec 2026 08:00:00 GMT</pubDate><link>https://p.test</link>'
+            '<enclosure url="https://a.test/7.mp3"/></item></channel></rss>').encode()
+    GOOD = {"summary": "重點", "points": [{"topic": "進場", "text": "等突破", "minute": 3}], "ideas": []}
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = Path(self.dir.name) / "g.json"
+        self.calls = []
+
+    def run_with(self, summary=None, page=None, feed=None, **kw):
+        def get(url, timeout=60):
+            return (self.PAGE if page is None else page).encode() if "t.me" in url else feed or self.FEED
+
+        def summarize(url):
+            self.calls.append(url)
+            if summary is None:
+                raise g.Busy("過載")
+            return g.check_summary(summary)
+        with mock.patch.multiple(g, get=get, summarize=summarize), mock.patch("builtins.print"), mock.patch("time.sleep"):
+            ok = g.run(self.path, **kw)
+        return ok, json.loads(self.path.read_text(encoding="utf-8"))
+
+    def test_posts(self):
+        p = g.parse_posts(self.PAGE)
+        self.assertEqual([(x["id"], x["ad"]) for x in p], [(7, False), (9, True)])
+        self.assertEqual((p[0]["text"], p[0]["links"]), ("看法 <b>", ["https://a.test/x"]))
+
+    def test_run_is_incremental_and_survives_failures(self):
+        ok, d = self.run_with()                         # 摘要失敗:清單仍保存,下次再試
+        self.assertFalse(ok)
+        self.assertEqual((len(d["posts"]), "summary" in d["episodes"][0], "audio" in d["episodes"][0]), (2, False, False))
+        ok, d = self.run_with(self.GOOD)
+        self.assertEqual((ok, d["episodes"][0]["summary"]), (True, "重點"))
+        self.calls.clear()
+        ok, d = self.run_with(self.GOOD)                # 已摘要的不重做
+        self.assertEqual((ok, self.calls, d["episodes"][0]["summary"]), (True, [], "重點"))
+        ok, d = self.run_with(self.GOOD, page="<html>改版</html>", feed=b"<bad")
+        self.assertEqual((ok, len(d["posts"]), d["episodes"][0]["summary"]), (False, 2, "重點"))
+
+    def test_bad_ai_output(self):
+        with self.assertRaises(RuntimeError):
+            g.check_summary({"summary": "x", "points": [], "ideas": []})
+        d = g.check_summary({"summary": "長" * 500, "points": [{"topic": "怪", "text": "x", "minute": 1}] + self.GOOD["points"] * 9, "ideas": ["a"] * 5})
+        self.assertEqual((len(d["summary"]), len(d["points"]), len(d["ideas"])), (120, 6, 2))
 
 
 class Web(unittest.TestCase):

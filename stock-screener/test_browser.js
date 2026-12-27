@@ -14,8 +14,18 @@ const read = page => page.evaluate(() => {
   const f = rows => rows.map(r => [r.code, r.close, r.low, r.high, r.trim, r.stop, r.shares, r.first, r.action, r.otc])
     .sort((a, b) => a[0] < b[0] ? -1 : 1);
   return {day: result.day, attack: result.attack, bull: result.bull,
-    picks: f(result.picks), watch: f(result.watch), unknown: result.unknown.length};
+    picks: f(result.picks), watch: f(result.watch), unknown: result.unknown.length, strong: f(result.strong)};
 });
+const go = (page, id) => page.evaluate(x => { location.hash = x; route(); }, id);
+const PAGES = ["today", "pick", "hold", "bear", "gooaye", "method", "data"];
+async function narrow(page, why) {
+  await page.setViewportSize({width: 390, height: 800});
+  for (const id of PAGES) {
+    await go(page, id);
+    assert.strictEqual(await page.locator("[data-page]:visible").count(), 1, "一次只顯示一頁");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, `${why} ${id} 在手機寬度下超出`);
+  }
+}
 const twseOnly = r => ({...r, picks: r.picks.filter(x => !x[9]), watch: r.watch.filter(x => !x[9])});
 
 async function open(browser, file, errors) {
@@ -31,15 +41,29 @@ async function offline(browser, tmp, errors) {
 
   // 1. 三種大盤狀態,HTML 與 Python 必須逐筆相同
   const want = {attack: [true, true], half: [true, false], defend: [false, false]};
-  for (const [name, e] of Object.entries(E.states)) {
+  for (const [name, e] of Object.entries(E.states).filter(x => !x[0].endsWith("-fast"))) {
     assert.deepStrictEqual([e.attack, e.bull], want[name], "假資料的大盤狀態不對");
     assert(e.picks.length > 5 && e.watch.length > 5, "假資料的候選太少,比對沒有意義");
     assert.strictEqual(e.picks.some(r => r[6] > 0), e.attack, "防守時股數必須是 0,進攻時不可全為 0");
     const page = await open(browser, path.join(tmp, name + ".html"), errors);
     assert.deepStrictEqual(await read(page), e, name);
     assert.match(await page.textContent("#out"), e.attack ? /進攻/ : /防守中,只觀察不買/);
-    await page.setViewportSize({width: 390, height: 800});
-    assert(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, "手機寬度下畫面超出");
+    assert.strictEqual(e.strong.some(r => r[6] > 0), !e.attack, "強勢股只在防守時給試單股數");
+    await go(page, "bear");
+    assert.match(await page.textContent("#bearout"), e.attack ? /不使用這份名單/ : new RegExp(`今天符合\\(${e.strong.length}\\)`));
+    const fast = E.states[name + "-fast"];
+    assert(fast.picks.length > e.picks.length, "假資料要讓快速版多出候選");
+    await go(page, "pick");
+    await page.click("[data-k='2']");
+    assert.deepStrictEqual(await read(page), fast, name + " 快速版");
+    await page.reload();
+    assert.deepStrictEqual(await read(page), fast, "快速版的選擇要保留");
+    await page.click("[data-k='3']");
+    assert.deepStrictEqual(await read(page), e, name + " 切回標準版");
+    await go(page, "today");
+    assert.match(await page.textContent("#todayout h1"), e.attack ? /^進攻/ : /^防守/);
+    assert.strictEqual(await page.locator("#chart path").count(), 2, "大盤圖要有兩條線");
+    await narrow(page, name);
     await page.context().close();
     console.log(`通過 ${name}:候選 ${e.picks.length}、觀察 ${e.watch.length} 與 Python 相同`);
   }
@@ -82,6 +106,7 @@ async function offline(browser, tmp, errors) {
   assert.match(await page.textContent("#msg"), /^更新失敗/);
   assert(await page.isEnabled("#go"));
   await same("更新失敗不可改動資料");
+  await go(page, "pick");
   await page.fill("#cap", "2000000");
   const shares = r => r.picks.reduce((n, x) => n + x[6], 0);
   assert(shares(twseOnly(await read(page))) > shares(e) * 1.9, "資金加倍,股數應約加倍");
@@ -107,9 +132,9 @@ async function files(browser, tmp, errors) {
   assert.match(await load(`a-otc-${d2}.csv`), /請先更新或匯入/);
   // 先匯入較新的一天:要提醒中間缺一天,補上後結果要正確
   await load(`a-otc-${d2}.csv`, `b-twse-${d2}.csv`, "tdcc.csv");
-  assert.match(await page.textContent("#out"), new RegExp(`中間缺 ${d1}`));
+  assert.match(await page.textContent("#warn"), new RegExp(`中間缺 ${d1}`));
   assert.match(await load(`a-otc-${d1}.csv`, `b-twse-${d1}.csv`), /^已匯入 .*上市股價、.*上櫃股價$/);
-  assert.doesNotMatch(await page.textContent("#out"), /中間缺|上櫃候選/);
+  assert.doesNotMatch(await page.textContent("#warn") + await page.textContent("#out"), /中間缺|上櫃候選/);
   await load(`b-twse-${d1}.csv`);      // 重複匯入不可多出一天
   await page.reload();
   assert.deepStrictEqual(await read(page), e, "匯入上市與上櫃檔後應與 Python 完全相同");
@@ -126,7 +151,7 @@ async function files(browser, tmp, errors) {
   await inner.click("#go");
   await inner.waitForFunction(DONE);
   assert.match(await inner.textContent("#msg"), /^更新失敗:這個預覽視窗禁止網頁連網/);
-  assert.match(await inner.textContent("#out"), /網頁開在預覽視窗裡/);
+  assert.match(await inner.textContent("#warn"), /網頁開在預覽視窗裡/);
   await inner.setInputFiles("#file", f("tdcc.csv"));
   await inner.waitForFunction(() => /^已匯入/.test(document.getElementById("msg").textContent));
   await p.close();
@@ -137,6 +162,7 @@ async function holdings(browser, tmp, errors) {
   const page = await open(browser, path.join(tmp, "attack.html"), errors);
   const today = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8")).today;
   await page.clock.setFixedTime(new Date(today + "T12:00:00+08:00"));
+  await go(page, "hold");
   let accept = true;
   page.on("dialog", d => accept ? d.accept() : d.dismiss());
   const msg = () => page.textContent("#hmsg"), lots = () => page.evaluate(() => holdings);
@@ -224,14 +250,62 @@ async function holdings(browser, tmp, errors) {
   await page.waitForFunction(() => /^已匯入/.test(document.getElementById("hmsg").textContent));
   await page.reload();
   assert.deepStrictEqual(await page.evaluate(() => H), before, "重新整理後持股應保留");
-  await page.setViewportSize({width: 390, height: 800});
-  assert(await page.evaluate(() => document.documentElement.scrollWidth) <= 390, "手機寬度下畫面超出");
+  await go(page, "today");
+  assert.match(await page.textContent("#todayout"), /先處理/, "今日頁要列出要動作的持股");
+  await narrow(page, "持股");
   // 儲存內容損毀:保留原文,網頁仍能開
   await page.evaluate(() => localStorage.setItem(HKEY, "{壞"));
   await page.reload();
   assert.deepStrictEqual(await page.evaluate(() => [H.length, localStorage.getItem(HKEY + "-damaged")]), [0, "{壞"]);
   await page.context().close();
   console.log("通過 持股:狀態、損益、賣出、怪輸入、備份");
+}
+
+async function feeds(browser, tmp, errors) {
+  const html = fs.readFileSync(path.join(tmp, "attack.html")), page = await browser.newPage();
+  page.on("pageerror", e => errors.push(e.message));
+  const evil = "<img src=x onerror=window.hacked=1>";
+  let g = {checked: new Date().toISOString(), posts: [{id: 2, date: "2026-12-26T18:00:00+00:00", text: "一般貼文" + evil, links: [], ad: false, url: "javascript:alert(1)"},
+    {id: 1, date: "2026-12-26T18:00:00+00:00", text: "業配貼文", links: [], ad: true, url: "https://t.me/Gooaye/1"}],
+    episodes: [{ep: 2, title: "EP2", url: "https://e.test/2", date: "2026-12-26T18:00:00+00:00", summary: "重點" + evil, points: [{topic: "進場", text: "等突破", minute: 5}], ideas: ["想法"]},
+      {ep: 1, title: "EP1", url: "https://e.test/1", date: "2026-12-23T18:00:00+00:00"}]};
+  await page.route("http://site.test/**", r => {
+    const u = r.request().url();
+    if (u.endsWith("gooaye.json")) return g ? r.fulfill({json: g}) : r.fulfill({status: 404, body: ""});
+    if (u.endsWith("experiments.json")) return r.fulfill({json: {items: [{name: "新實驗", from: "測試", status: "試驗", result: "無", note: ""}]}});
+    return r.fulfill({contentType: "text/html", body: html});
+  });
+  await page.goto("http://site.test/#gooaye");
+  await page.waitForFunction(() => /EP2/.test(document.getElementById("gooout").textContent));
+  const text = await page.textContent("#gooout");
+  assert.match(text, /等突破 約 5 分/); assert.match(text, /其他 1 集/); assert.match(text, /2026-12-27/, "日期要用台灣時間");
+  assert.doesNotMatch(text, /業配貼文/); assert.doesNotMatch(text, /可能停了/);
+  assert.strictEqual(await page.locator("#gooout img, #gooout a[href^=javascript]").count(), 0, "外部內容必須當文字顯示");
+  assert.match(await page.textContent("#lab"), /新實驗/);
+  // 太久沒更新要提醒;檔案格式壞掉要退回內建版本;抓不到不可影響網頁
+  g.checked = "2026-01-01T00:00:00Z"; await page.reload();
+  await page.waitForFunction(() => /可能停了/.test(document.getElementById("gooout").textContent));
+  const n = errors.length;
+  g = {posts: [{}], episodes: [{summary: "壞"}]}; await page.reload(); await sleep(300);
+  assert.match(await page.textContent("#gooout"), /節目重點/);
+  g = null; await page.reload(); await sleep(300);
+  assert.match(await page.textContent("#gooout"), /節目重點/);
+  assert.strictEqual(errors.length, n);
+  // 選單點擊與上一頁
+  await page.click("nav a[href='#method']"); await page.waitForFunction(() => document.title.startsWith("方法"));
+  await page.goBack(); await page.waitForFunction(() => document.title.startsWith("股癌"));
+  // 舊版存檔只有 45 天:要接上更早的歷史,強勢股才算得出來
+  await page.evaluate(() => {
+    const o = structuredClone(BASE), cut = o.days.length - 45;
+    o.days.splice(0, cut); o.idx.splice(0, cut); o.hist = o.hist.slice(-70);
+    for (const q of Object.values(o.q)) { q[2].splice(0, cut); q[3].splice(0, cut); }
+    localStorage.setItem(KEY, JSON.stringify(o));
+  });
+  await page.reload();
+  const E = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8"));
+  assert.deepStrictEqual(await read(page), E.states.attack, "舊存檔升級後結果應相同");
+  await page.close();
+  console.log("通過 股癌資料、選單、舊存檔升級");
 }
 
 async function local(browser, tmp, errors) {
@@ -267,7 +341,7 @@ async function live(browser, tmp, errors) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "screener-")), errors = [];
   const browser = await chromium.launch();
   try {
-    for (const step of process.argv.includes("--live") ? [live] : [offline, files, holdings, local]) await step(browser, tmp, errors);
+    for (const step of process.argv.includes("--live") ? [live] : [offline, files, holdings, feeds, local]) await step(browser, tmp, errors);
     assert.deepStrictEqual(errors, [], "網頁有 JavaScript 錯誤");
     console.log("全部通過");
   } finally {

@@ -2,15 +2,18 @@
 """把快取資料內建進單一 HTML 檔:python build_html.py。加 --publish 會同時更新公開網頁 docs/index.html。"""
 import json
 import shutil
+import sqlite3
 import sys
 from datetime import date
 
 import screener as s
 
+DOCS = s.HERE.parent / "docs"
+
 
 def build(db, twse_codes, out, drop_days=0):
     """drop_days 供測試用:去掉最後幾天的上市資料。"""
-    days = db.execute("select day, idx from days where idx is not null order by day desc limit 45").fetchall()[::-1]
+    days = db.execute("select day, idx from days where idx is not null order by day desc limit 65").fetchall()[::-1]
     pos = {d: i for i, (d, _) in enumerate(days)}
     q = {}
     for day, code, name, close, value in db.execute("select * from quotes order by day"):
@@ -26,21 +29,41 @@ def build(db, twse_codes, out, drop_days=0):
         for r in q.values():
             r[2], r[3] = r[2][:-drop_days], r[3][:-drop_days]
     data = {"days": [d for d, _ in days], "idx": [i for _, i in days], "otcDay": days[-1][0],
-            "hist": [x for x in s.index_history(db) if x[0] <= days[-1][0]][-70:],
+            "hist": [x for x in s.index_history(db) if x[0] <= days[-1][0]][-140:],
             "q": q, "chips": chips}
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     page = (s.HERE / "standalone_template.html").read_text(encoding="utf-8")
+    for mark, name, empty in (("__GOOAYE__", "gooaye.json", '{"posts":[],"episodes":[]}'), ("__LAB__", "experiments.json", '{"items":[]}')):
+        f = DOCS / name
+        page = page.replace(mark, (f.read_text(encoding="utf-8") if f.exists() else empty).replace("<", "\\u003c"))
     out.write_text(page.replace("__DATA__", text), encoding="utf-8")
 
 
+def with_history(path):
+    """快取只有約 21 天;有回測資料時,在記憶體副本補上更早的收盤價,供 60 日強度與季線圖使用。"""
+    db = s.open_db(":memory:")
+    sqlite3.connect(path).backup(db)
+    old = s.HERE / "backtest.sqlite"
+    if old.exists():
+        first = db.execute("select min(day) from days where idx is not null").fetchone()[0]
+        b = sqlite3.connect(old)
+        index = b.execute("select day, round(c, 2) from twii where day<? order by day", (first,)).fetchall()
+        db.executemany("insert or ignore into hist values(?,?)", index)
+        db.executemany("insert or replace into days values(?,?)", index[-60:])
+        names = dict(db.execute("select code, name from quotes"))
+        db.executemany("insert or ignore into quotes values(?,?,?,?,null)",
+                       [(d, c, names[c], round(p, 2)) for d, c, p in b.execute(
+                           "select day, code, c from px where day<? and day>=?", (first, index[-60][0])) if c in names])
+    return db
+
+
 if __name__ == "__main__":
-    db = s.open_db(s.HERE / "cache.sqlite")
+    db = with_history(s.HERE / "cache.sqlite")
     last = s.market_state(db)["day"]
     codes = {x[0] for x in s.fetch_twse(s.Client(1), date.fromisoformat(last))[1]}
     build(db, codes, s.HERE / "stock-screener.html")
     print("已產生 stock-screener.html")
     if "--publish" in sys.argv:
-        docs = s.HERE.parent / "docs"
-        docs.mkdir(exist_ok=True)
-        shutil.copyfile(s.HERE / "stock-screener.html", docs / "index.html")
+        DOCS.mkdir(exist_ok=True)
+        shutil.copyfile(s.HERE / "stock-screener.html", DOCS / "index.html")
         print("已更新 docs/index.html,提交並推送後才會公開")

@@ -32,28 +32,31 @@ def weekdays(n):
 def make_db(index):
     rnd, db, days = random.Random(7), s.open_db(":memory:"), weekdays(80)
     db.executemany("insert into hist values(?,?)", [(d, index(i)) for i, d in enumerate(days)])
-    db.executemany("insert into days values(?,?)", [(d, index(i)) for i, d in enumerate(days)][-45:])
+    db.executemany("insert into days values(?,?)", [(d, index(i)) for i, d in enumerate(days)][-65:])
     for k in range(COUNT):
         code, price = str(1101 + k), rnd.choice([8, 30, 80, 300, 700, 1500])
         volume = rnd.choice([1000, 6000, 30000]) * 10000     # 部分股票流動性不足
-        for d in days[-45:]:
-            price *= 1 + rnd.gauss(0.002, 0.015)
+        for d in days[-65:]:
+            price *= 1 + rnd.gauss(0.002, 0.015)     # 60 日漲幅會拉開差距
             db.execute("insert into quotes values(?,?,?,?,?)", (d, code, f"測試{k}", round(price, 2), volume))
         step = rnd.choice([-0.5, -0.5, 0.3])
         retail, big = rnd.uniform(20, 40), rnd.uniform(40, 55)
         for i, w in enumerate(WEEKS):
+            late = 1 if k % 5 == 0 and i == 0 and step < 0 else 0     # 只有最近 2 週下降:快速版符合,標準版不符
             db.execute("insert into chips values(?,?,?,?)",
-                       (w, code, round(retail + i * step, 2), round(big - i * step, 2)))
+                       (w, code, round(retail + i * step - late, 2), round(big - i * step, 2)))
     return db
 
 
-def expected(db, otc):
+def expected(db, otc, k=3):
     m = s.market_state(db)
-    picks, watch, unknown = s.screen(db, s.price_stats(db, m["day"], 5e7), WEEKS, m, CAPITAL, RISK)
+    stats = s.price_stats(db, m["day"], 5e7)
+    picks, watch, unknown = s.screen(db, stats, WEEKS[-k - 1:], m, CAPITAL, RISK)
     f = lambda rows: sorted([r["code"], r["close"], r["buy_low"], r["buy_high"], r["trim"], r["stop"],
                              r["shares"], r["first"], r["action"], r["code"] in otc] for r in rows)
     return {"day": m["day"], "attack": bool(m["attack"]), "bull": bool(m["bull"]),
-            "picks": f(picks), "watch": f(watch), "unknown": len(unknown)}
+            "picks": f(picks), "watch": f(watch), "unknown": len(unknown),
+            "strong": f(s.strong(db, stats, m, CAPITAL, RISK))}
 
 
 def twse_reply(db, day):
@@ -92,6 +95,7 @@ def main(out):
         db = make_db(index)
         build_html.build(db, twse, out / f"{name}.html")
         result[name] = expected(db, codes - twse)
+        result[name + "-fast"] = expected(db, codes - twse, s.FAST_WEEKS)
     # 更新測試:少最後兩天股價與最後一週籌碼,由網頁自己補上
     db = make_db(INDEX["attack"])
     days = weekdays(2)

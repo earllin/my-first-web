@@ -1,6 +1,6 @@
 # 台股挑股程式
 
-完整策略見 `STRATEGY.md`。籌碼選標的(鱷魚口),突破定時機(20 日新高)。需要 Python 3.9 以上,不用安裝套件。
+完整策略見 `STRATEGY.md`,實驗結果見 `docs/experiments.json`。籌碼選標的(鱷魚口),突破定時機(20 日新高)。需要 Python 3.9 以上,不用安裝套件。
 
 Windows:雙擊 `start.bat`,瀏覽器會開啟報告,按「更新資料」就會重抓並重新篩選。
 資金預設 100 萬元,可在 `start.bat` 修改 `--capital`。其他系統:
@@ -12,7 +12,9 @@ python screener.py --serve --capital 1000000
 拿掉 `--serve` 則只產生報告。結果在 `output/`:HTML 報告,以及可用 Excel 開啟的 CSV。
 首次執行約 10 至 20 分鐘,之後有快取會快很多。建議每週集保資料更新後的週末執行。
 
-## 單一 HTML 版(不用 Python)
+## 網站(不用 Python)
+
+公開網址 https://earllin.github.io/my-first-web/ ,分為今日、選股、持股、爛盤、股癌追蹤、方法、更新資料七頁。
 
 `python build_html.py` 會把快取資料內建成 `stock-screener.html`,雙擊即可使用。
 先下載檔案,再用 Chrome 或 Edge 開啟。App 內的預覽視窗會禁止網頁連網,更新一定失敗。
@@ -32,6 +34,10 @@ python screener.py --serve --capital 1000000
 籌碼符合但未突破者列為「觀察」。股數以買進上限與月線停損計算,單筆風險 1%,單檔上限 20%,第一筆 1/3;
 **大盤開關:加權指數在季線(60 日)下只觀察、不給股數**;在季線上、月線下時風險減半。參數可用 `--help` 查看,其餘在 `screener.py` 開頭。
 
+快速版鱷魚口只看連 2 週(`--fast`,網站在選股頁切換)。1 週版測過沒有效果,不提供。
+
+爛盤強勢股(試驗):大盤在季線下時,60 日漲幅前 5% 且突破 20 日新高。需要 61 天股價,目前只有網站會顯示;股數用平常四分之一的規模。
+
 ## 上車與下車價
 
 | 欄位 | 算法 |
@@ -43,6 +49,14 @@ python screener.py --serve --capital 1000000
 均線每天會變,持有期間請每天更新。5% 上限為自訂值。
 
 公開網頁版:`python build_html.py --publish` 後提交並推送 `docs/index.html`,GitHub Pages 會更新。持股與總資金只存在各人的瀏覽器,不會公開。
+
+## 股癌追蹤
+
+`python gooaye.py` 抓公開 Telegram 頻道與 Podcast 清單,用 Gemini 聽節目並寫成短摘要,存到 `docs/gooaye.json`。網站會自己讀取,不用重建。
+
+- 需要環境變數 `GEMINI_API_KEY`;`--no-ai` 只抓貼文與清單。
+- 只存短摘要與連結,不存音檔、逐字稿或貼文全文。摘要可能聽錯。
+- 節目提到的規則列為「想法」,要先用 `experiments.py` 回測並經使用者同意,才可改動選股規則。
 
 ## 持股追蹤(只有 HTML 版)
 
@@ -73,6 +87,8 @@ python screener.py --serve --capital 1000000
 - 拿掉最賺的 5 筆,平均變成 -0.39%。
 - 限制:不到一年;股票名單取自現有股票,有存活者偏差;減碼賣一半、不加碼是回測的假設;未計資金配置。
 - 季線需 60 天資料,故季線兩列只含 2026-03-09 之後的訊號。
+
+快速版、爛盤方法的測試:`python experiments.py chips`、`python experiments.py index`。
 
 重現:`python backtest.py yahoo --market T`、`chips --market T`(上櫃改 `O`),再執行 `report`。
 
