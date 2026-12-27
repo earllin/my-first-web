@@ -4,3 +4,4 @@ __pycache__/
 stock-screener.html
 cache.sqlite-*
 backtest.sqlite*
+long*.sqlite*

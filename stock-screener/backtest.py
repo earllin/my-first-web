@@ -25,8 +25,8 @@ TPEX = "https://www.tpex.org.tw/www/zh-tw/"
 SEED = 20261225
 
 
-def open_db():
-    db = sqlite3.connect(s.HERE / "backtest.sqlite", timeout=60)
+def open_db(name="backtest.sqlite"):
+    db = sqlite3.connect(s.HERE / name, timeout=60)
     db.executescript("""
       create table if not exists px(day text, code text, o real, h real, l real, c real, v real,
                                     primary key(day, code));
@@ -61,15 +61,19 @@ def otc_index(db, c, start, end):
     db.commit()
 
 
-def yahoo(db, market, start, end, delay):
+def yahoo(db, market, start, end, delay, sample=None, second=False):
+    """sample:只下載隨機抽出的這麼多檔(上市加上櫃合計),給長期檢驗用。"""
     c = s.Client(delay)
     cache = sqlite3.connect(s.HERE / "cache.sqlite")
     last = cache.execute("select max(day) from days where idx is not null").fetchone()[0]
     otc = {q[0] for q in s.fetch_tpex(c, date.fromisoformat(last))}
-    codes = [r[0] for r in cache.execute("select distinct code from quotes order by code")
-             if (r[0] in otc) == (market == "O")]
+    codes = [r[0] for r in cache.execute("select distinct code from quotes order by code")]
+    if sample:
+        first = set(random.Random(SEED).sample(codes, sample))
+        codes = sorted(random.Random(SEED + 1).sample([x for x in codes if x not in first], sample) if second else first)
+    codes = [x for x in codes if (x in otc) == (market == "O")]
     have = {r[0] for r in db.execute("select code from listed union select code from otc")}
-    if market == "O" and not db.execute("select 1 from idx").fetchone():
+    if market == "O" and not sample and not db.execute("select 1 from idx").fetchone():
         otc_index(db, c, start, end)
     if not db.execute("select 1 from twii").fetchone():
         codes.insert(0, "^TWII")

@@ -3,6 +3,8 @@
 
   python experiments.py chips    快速版鱷魚口與爛盤強勢股(需 backtest.sqlite)
   python experiments.py methods  選股頁的突破類方法:純突破、帶量突破、均線多頭、強勢動能
+  python experiments.py long-data [2]   下載隨機 600 檔自 2010 年起的股價(約 15 分鐘);2 是不重複的第二批
+  python experiments.py long [2]        長期檢驗:隨機對照、滑價、逐年、帳戶模擬
   python experiments.py index    跌深買進、反向 ETF、0050 均線(會向 Yahoo 下載 3 檔歷史)
 """
 import json
@@ -116,6 +118,220 @@ def methods():
             b.difference("  減純突破", t, base)
 
 
+# ---------- 長期檢驗 ----------
+LONG = "long2.sqlite" if sys.argv[2:] == ["2"] else "long.sqlite"
+SLIP = 0.002        # 單邊滑價假設
+
+
+def long_data():
+    db = b.open_db(LONG)
+    for m in "TO":
+        b.yahoo(db, m, date(2010, 1, 1), date(2026, 12, 24), 1.5, 600, LONG == "long2.sqlite")
+
+
+def group_ci(rows, key):
+    g = {}
+    for k, v in rows:
+        g.setdefault(key(k), []).append(v)
+    return st.fmean(v for _, v in rows), mean_ci(list(g.values()))
+
+
+def account(trades, X, n, start, seed, slots=5):
+    """一個帳戶:最多 5 檔、每檔兩成。同天訊號太多就隨機挑。回傳每日淨值。"""
+    rnd, by = random.Random(seed), {}
+    for t in trades:
+        by.setdefault(t[1], []).append(t)
+    cash, held, curve = 1.0, [], []
+    for i in range(start, n):
+        for h in [h for h in held if h[0][2] <= i]:      # 出場日入帳
+            cash += h[1] * (1 + h[0][3] - 2 * SLIP)
+            held.remove(h)
+        worth = cash + sum(h[2] for h in held)
+        new = by.get(i, [])
+        rnd.shuffle(new)
+        for t in new[:max(0, slots - len(held))]:
+            if t[2] > i and cash > 0:
+                m = min(cash, worth / slots)
+                cash -= m
+                held.append([t, m, m])
+        for h in held:
+            x, e = X[h[0][5]], h[0][1]
+            if x.c[i] and x.o[e]:
+                h[2] = h[1] * x.c[i] / x.o[e]
+        curve.append(cash + sum(h[2] for h in held))
+    return curve
+
+
+def stats(curve, years):
+    top, dd = 0, 0
+    for v in curve:
+        top = max(top, v)
+        dd = min(dd, v / top - 1)
+    return (curve[-1] / curve[0]) ** (1 / years) - 1, dd
+
+
+def filled(x):
+    """停牌日沿用前一天收盤,並附累計值,方便算長天期均線。"""
+    c, last, acc = [], None, [0.0]
+    for v in x.c:
+        last = v or last
+        c.append(last)
+        acc.append(acc[-1] + (last or 0))
+    return c, lambda i, k: (acc[i + 1] - acc[i + 1 - k]) / k
+
+
+def minervini(x):
+    """Minervini 趨勢樣板(價格部分):收盤 > 50 > 150 > 200 日線、200 日線上揚、離 52 週高低點的位置。"""
+    c, avg = filled(x)
+
+    def ok(i):
+        if i < 252 or c[i - 252] is None or any(j in x.bad for j in range(i - 251, i + 1)):
+            return False
+        w = c[i - 251:i + 1]
+        return (c[i] > avg(i, 50) > avg(i, 150) > avg(i, 200) > avg(i - 21, 200)
+                and c[i] >= 1.3 * min(w) and c[i] >= .75 * max(w))
+    return ok
+
+
+def swing(x, start, n, liquid, enter, leave):
+    """條件成立隔天開盤買,另一條件成立隔天開盤賣。"""
+    out, i = [], start
+    while i < n - 1:
+        if not (i in liquid and enter(i) and x.o[i + 1]):
+            i += 1
+            continue
+        e = i + 1
+        j = next((j for j in range(e, n - 1) if leave(j) and x.o[j + 1]), None)
+        k = j + 1 if j else max(t for t in range(e, n) if x.c[t])
+        got = x.o[k] if j else x.c[k]
+        if not any(t in x.bad for t in range(e, k + 1)):
+            out.append((i, e, k, got * (1 - b.FEE - b.TAX) / (x.o[e] * (1 + b.FEE)) - 1, ""))
+        i = k
+    return out
+
+
+def rotate(days, X, liquid, start, n):
+    """每月第一個交易日排名,隔天開盤換股,等權重 10 檔。對照組是所有合格股票等權重。"""
+    turn = [i for i in range(start, n - 1) if days[i][:7] != days[i - 1][:7]]
+    score = {"月動能(過去 12 個月,略過最近 1 個月)": lambda c, i: c[i - 21] / c[i - 252],
+             "接近 52 週高點": lambda c, i: c[i] / max(c[i - 251:i + 1]),
+             "低波動(60 日)": lambda c, i: -st.pstdev(c[j] / c[j - 1] for j in range(i - 59, i + 1))}
+    F = {k: filled(x)[0] for k, x in X.items()}
+    skip = []
+    names = [(k, q) for k in score for q in range(20)]      # 同分很多(都在最高點),隨機挑 20 次
+    held, month, rnd = {k: set() for k in names}, {k: [] for k in names}, random.Random(3)
+    base = []
+    for i, z in zip(turn, turn[1:]):
+        pool = {}
+        for c in liquid[i]:
+            x = X[c]
+            if F[c][i - 252] and x.o[i + 1] and x.o[i + 1] / F[c][i] < 1.095 and not any(j in x.bad for j in range(i - 251, z + 2)):
+                pool[c] = (x.o[z + 1] or F[c][z]) / x.o[i + 1] - 1
+        if len(pool) < 20:          # Yahoo 缺當天資料,各組同樣略過這個月
+            skip.append(days[i])
+            continue
+        base.append(st.fmean(pool.values()))
+        val = {k: {c: -f(F[c], i) for c in pool} for k, f in score.items()}
+        for name in names:
+            top = set(sorted(pool, key=lambda c: (val[name[0]][c], rnd.random()))[:10])
+            new = len(top - held[name]) / 10
+            held[name] = top
+            month[name].append(st.fmean(pool[c] for c in top) - new * (2 * b.FEE + b.TAX + 2 * SLIP))
+    print(f"\n每月換股,{days[turn[0]]} 起 {len(turn) - 1} 個月,略過 {skip or '無'}")
+
+    def year(m):
+        curve = [1.0]
+        for v in m:
+            curve.append(curve[-1] * (1 + v))
+        return stats(curve, len(m) / 12)
+
+    for k in score:
+        runs = [month[k, q] for q in range(20)]
+        ys = sorted(year(m) for m in runs)
+        diff = [[st.fmean(m) - z] for m, z in zip(zip(*runs), base)]
+        half = len(base) // 2
+        print(f"{k}: 年化中位 {ys[10][0]:+.1%}({ys[0][0]:+.1%}~{ys[-1][0]:+.1%})最大回撤(月)中位 {sorted(y[1] for y in ys)[10]:.0%}"
+              f" 每月贏對照 {st.fmean(v[0] for v in diff):+.2%} {mean_ci(diff)}"
+              f" 前半 {st.fmean(v[0] for v in diff[:half]):+.2%} 後半 {st.fmean(v[0] for v in diff[half:]):+.2%}")
+    print("全部等權重(對照,不計成本): 年化 {:+.1%} 最大回撤(月) {:.0%}".format(*year(base)))
+
+
+def long():
+    db = b.open_db(LONG)
+    days, X = b.load(db)
+    n, start = len(days), 252
+    tw = [dict(db.execute("select * from twii")).get(d) for d in days]
+    up = [i >= 59 and tw[i] > sum(tw[i - 59:i + 1]) / 60 for i in range(n)]
+    clean = lambda x, i: x.c[i] and all(x.c[i - 60:i + 1]) and not any(j in x.bad for j in range(i - 59, i + 1))
+    rank, year = {}, [d[:4] for d in days]
+    liquid = {i: [] for i in range(start, n)}
+    for c, x in X.items():
+        run = sum(x.v[start - 20:start])
+        for i in range(start, n):
+            run += x.v[i] - x.v[i - 20]
+            if x.c[i] and run / 20 >= 5e7:
+                liquid[i].append(c)
+    for i in range(start, n):
+        r = sorted(((X[c].c[i] / X[c].c[i - 60] - 1, c) for c in liquid[i] if clean(X[c], i)), reverse=True)
+        rank[i] = {c: k / len(r) for k, (_, c) in enumerate(r)}
+    avg = lambda x, i, k: sum(x.c[i - k + 1:i + 1]) / k
+    rules = {"純突破": lambda c, x, i: True,
+             "帶量突破": lambda c, x, i: x.v[i] >= 2 * sum(x.v[i - 20:i]) / 20,
+             "均線多頭": lambda c, x, i: clean(x, i) and avg(x, i, 5) > avg(x, i, 20) > avg(x, i, 60),
+             "強勢動能": lambda c, x, i: rank[i].get(c, 1) < s.STRONG_TOP}
+    sets = {k: [(*q, c) for c, x in X.items() for q in b.walk(x, n, start, lambda i: up[i] and f(c, x, i))]
+            for k, f in rules.items()}
+    sets["Minervini 樣板+突破"], sets["MACD(10/21 日均線)"], sets["RSI(14)低於 30 買、高於 70 賣"] = [], [], []
+    ok = {c: set() for c in X}
+    for i, v in liquid.items():
+        for c in v:
+            ok[c].add(i)
+    for c, x in X.items():
+        f, (p, ma) = minervini(x), filled(x)
+        sets["Minervini 樣板+突破"] += [(*q, c) for q in b.walk(x, n, start, lambda i: up[i] and rank[i].get(c, 1) < .3 and f(i))]
+        cross = lambda i: ma(i, 10) > ma(i, 21)
+        sets["MACD(10/21 日均線)"] += [(*q, c) for q in swing(x, start, n, ok[c], lambda i: p[i - 30] and cross(i) and not cross(i - 1),
+                                                          lambda i: not cross(i))]
+        g = l = None
+        r = [50.0] * n
+        for i in range(1, n):
+            if p[i - 1]:
+                d = p[i] - p[i - 1]
+                g, l = (max(d, 0), max(-d, 0)) if g is None else ((g * 13 + max(d, 0)) / 14, (l * 13 + max(-d, 0)) / 14)
+                r[i] = 100 * g / (g + l) if g + l else 50
+        sets["RSI(14)低於 30 買、高於 70 賣"] += [(*q, c) for q in swing(x, start, n, ok[c], lambda i: r[i] < 30, lambda i: r[i] > 70)]
+    # 對照:同樣的流動性、大盤開關與出場規則,但隨機挑日子買
+    rnd, out = random.Random(7), []
+    for i in range(start, n - 1):
+        if up[i]:
+            for c in liquid[i]:
+                x = X[c]
+                if rnd.random() < .03 and clean(x, i):
+                    t = b.trade(x, i, x.c[i])
+                    if t and not any(j in x.bad for j in range(t[0], t[1] + 1)):
+                        out.append((i, *t, c))
+    sets["隨機買進(對照)"] = out
+    print(f"{days[start]} 至 {days[-1]},{len(X)} 檔,大盤在季線上才買,每邊滑價 {SLIP:.1%}")
+    span = (n - start) / 245
+    month = lambda i: days[i][:7]
+    pct = lambda v: f"{v:+.2%}"
+    for name, t in sets.items():
+        net = [(q[1], q[3] - 2 * SLIP) for q in t]
+        m, ci = group_ci(net, month)
+        ex, eci = group_ci([(q[1], q[3] - 2 * SLIP - (tw[q[2] - 1] / tw[q[0]] - 1)) for q in t], month)
+        print(f"{name}: {len(t)} 筆 勝率 {sum(v > 0 for _, v in net) / len(net):.1%} 未計滑價 {pct(m + 2 * SLIP)} 計滑價 {pct(m)} {ci} 超額 {pct(ex)} {eci}")
+        ys = {}
+        for i, v in net:
+            ys.setdefault(year[i], []).append(v)
+        print("  逐年 " + " ".join(f"{y[2:]}:{st.fmean(v):+.1%}" for y, v in sorted(ys.items())))
+        sims = sorted(stats(account(t, X, n, start, k), span) for k in range(20))
+        print(f"  帳戶(20 次隨機挑股):年化中位 {sims[10][0]:+.1%},最差 {sims[0][0]:+.1%},最好 {sims[-1][0]:+.1%};最大回撤中位 {sorted(v[1] for v in sims)[10]:.0%}")
+        if t is not out:
+            b.difference("  減隨機買進", t, out)
+    print("加權指數(不含息):年化 {:+.1%},最大回撤 {:.0%}".format(*stats(tw[start:], span)))
+    rotate(days, X, liquid, start, n)
+
+
 # ---------- 指數與 ETF ----------
 def history(client, symbol):
     res = client.json(f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
@@ -195,4 +411,4 @@ def index():
 
 
 if __name__ == "__main__":
-    {"chips": chips, "methods": methods, "index": index}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()
+    {"chips": chips, "methods": methods, "long": long, "long-data": long_data, "index": index}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()
