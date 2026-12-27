@@ -17,7 +17,7 @@ const read = page => page.evaluate(() => {
     picks: f(result.picks), watch: f(result.watch), unknown: result.unknown.length, strong: f(result.strong)};
 });
 const go = (page, id) => page.evaluate(x => { location.hash = x; route(); }, id);
-const PAGES = ["today", "pick", "hold", "bear", "gooaye", "method", "data"];
+const PAGES = ["today", "etf", "pick", "hold", "bear", "gooaye", "method", "data"];
 async function narrow(page, why) {
   await page.setViewportSize({width: 390, height: 800});
   for (const id of PAGES) {
@@ -271,6 +271,76 @@ async function holdings(browser, tmp, errors) {
   console.log("通過 持股:狀態、損益、賣出、怪輸入、備份");
 }
 
+async function etf(browser, tmp, errors) {
+  const E = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8")), page = await open(browser, path.join(tmp, "cut.html"), errors);
+  let accept = true;
+  page.on("dialog", d => accept ? d.accept() : d.dismiss());
+  const item = (name, kind, region, group, cur, price) => ({name, kind, region, group, cur, price, day: "2020-01-02", perf: [.1, -.2]});
+  const DATA = {years: 3, fx: {rate: 30, day: "2020-01-02"}, tsmc: {day: "2020-01-02", source: "javascript:alert(1)", weight: {"0050": .6}}, items: {
+    "0050": item("台灣50", "台股大盤", "台灣", "台灣大盤", "TWD", 80), "0056": item("<img src=x onerror=window.hacked=1>", "高股息", "台灣", "台股高股息", "TWD", 40),
+    VTI: item("美國", "美股大盤", "美國", "美國大盤", "USD", 300), SPY: {...item("標普", "美股大盤", "美國", "美國大盤", "USD", 700), perf: null}}};
+  const use = () => page.evaluate(d => { ETF = d; render(); }, DATA), rows = () => page.evaluate(() => etfs), msg = () => page.textContent("#emsg");
+  await use(); await go(page, "etf");
+  assert.match(await page.textContent("#esum"), /還沒有資料/);
+  const add = async (code, shares, cost) => {
+    for (const [k, v] of Object.entries({code, shares, cost})) await page.fill(`#eform [name=${k}]`, String(v));
+    await page.click("#eform button");
+  };
+  // 手算:0050 市值 80000,手續費 114,稅 80;0056 手續費未滿 20 元以 20 計;美股小數股,匯率 30
+  await add("0050", 1000, 60); await add("0056", 50, 42); await add("vti", 2.5, 250); await add("SPY", .5, 600);
+  let r = await rows();
+  assert.deepStrictEqual(r.map(x => [x.code, Math.round(x.twd), Math.round(x.gain)]), [["0050", 80000, 19806], ["0056", 2000, -122], ["VTI", 22500, 3750], ["SPY", 10500, 1500]]);
+  let text = await page.textContent("#esum");
+  assert.match(text, /總市值\(台幣\)115,000/); assert.match(text, /\+24,934/); assert.match(text, /71%\/29%/); assert.match(text, /至少 42%/);
+  assert.match(text, /VTI、SPY 幾乎重複/); assert.match(text, /高股息 0056 占 1.7%/); assert.match(text, /部分價格停在 2020-01-02/);
+  assert.strictEqual(await page.locator("[data-page=etf] img, [data-page=etf] a[href^=javascript]").count(), 0);
+  assert.match(await page.textContent("#ecomp"), /成立未滿/);
+  // 怪輸入;同一檔再存是取代
+  await add("9999", 1, 1); assert.match(await msg(), /清單裡沒有/);
+  await add("0050", 1.5, 60); assert.match(await msg(), /整數/);
+  await add("0050", -1, 60); await add("0050", 0, 60);
+  assert.deepStrictEqual((await rows()).map(x => x.shares), [1000, 50, 2.5, .5]);
+  await add("0050", 1200, 6.1); assert.match(await msg(), /差很多/);
+  assert.strictEqual((await rows())[0].shares, 1200);
+  await page.click("[data-eedit='0050']"); assert.strictEqual(await page.inputValue("#eform [name=cost]"), "6.1");
+  await page.fill("#eform [name=cost]", "60"); await page.fill("#eform [name=shares]", "1000"); await page.click("#eform button");
+  await narrow(page, "ETF"); await go(page, "etf");
+  // 備份、刪除、還原
+  const [file] = await Promise.all([page.waitForEvent("download"), page.click("#eexp")]), backup = path.join(tmp, "etf-backup.json");
+  await file.saveAs(backup);
+  accept = false; await page.click("[data-edel='0056']"); assert.strictEqual((await rows()).length, 4);
+  accept = true; await page.click("[data-edel='0056']"); assert.strictEqual((await rows()).length, 3);
+  const load = async f => { await page.evaluate(() => { document.getElementById("emsg").textContent = ""; }); await page.setInputFiles("#eimp", f); await page.waitForFunction(() => document.getElementById("emsg").textContent); return msg(); };
+  fs.writeFileSync(path.join(tmp, "dup.json"), JSON.stringify([{code: "0050", shares: 1, cost: 1}, {code: "0050", shares: 1, cost: 1}]));
+  for (const f of ["wrong.csv", "dup.json", "backup.json"]) assert.match(await load(path.join(tmp, f)), /^匯入失敗/, f);
+  assert.strictEqual((await rows()).length, 3);
+  assert.match(await load(backup), /^已匯入 4 檔/);
+  // 清單外的代號不可讓網頁壞掉,也不可算進合計
+  fs.writeFileSync(path.join(tmp, "odd.json"), JSON.stringify([{code: "ZZZ", shares: 1, cost: 1}]));
+  await load(path.join(tmp, "odd.json")); assert.match(await page.textContent("#esum"), /沒有價格,未計入合計/);
+  await load(backup);
+  // 按「更新股價」會帶入較新的 ETF 收盤價,重新整理後仍在
+  await page.route("https://www.twse.com.tw/**", route => {
+    const day = new URL(route.request().url()).searchParams.get("date"), j = structuredClone(E.replies[day] || {stat: "很抱歉,沒有符合條件的資料!"});
+    const t = (j.tables || []).find(x => x.fields && x.fields.includes("證券代號"));
+    if (t) t.data.push(t.fields.map(f => ({"證券代號": "0050", "證券名稱": "台灣50", "收盤價": day === E.today.replaceAll("-", "") ? "91.5" : "90"})[f] ?? "1"));
+    return route.fulfill({headers: {"access-control-allow-origin": "*"}, json: j});
+  });
+  await page.clock.setFixedTime(new Date(E.today + "T12:00:00+08:00"));
+  await page.evaluate(() => { const t = setTimeout; window.setTimeout = (f, ms) => t(f, ms / 50); });
+  await page.click("#go"); await page.waitForFunction(DONE);
+  const last = await page.evaluate(() => S.e["0050"]);
+  assert.deepStrictEqual(last, [last[1] === E.today ? 91.5 : 90, await page.evaluate(() => S.days.at(-1))]);
+  assert.strictEqual((await rows())[0].price, last[0]);
+  await page.reload(); await use();
+  assert.deepStrictEqual((await rows()).map(x => [x.code, x.price]), [["0050", last[0]], ["0056", 40], ["VTI", 300], ["SPY", 700]]);
+  assert.strictEqual(await page.evaluate(() => H.length), 0, "ETF 不可混進個股持股");
+  await page.evaluate(() => localStorage.setItem(EKEY, "[1]")); await page.reload();
+  assert.deepStrictEqual(await page.evaluate(() => [E.length, localStorage.getItem(EKEY + "-damaged")]), [0, "[1]"]);
+  await page.context().close();
+  console.log("通過 ETF:換匯、損益、提醒、怪輸入、備份、更新價格");
+}
+
 async function feeds(browser, tmp, errors) {
   const html = fs.readFileSync(path.join(tmp, "attack.html")), page = await browser.newPage();
   page.on("pageerror", e => errors.push(e.message));
@@ -351,7 +421,7 @@ async function live(browser, tmp, errors) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "screener-")), errors = [];
   const browser = await chromium.launch();
   try {
-    for (const step of process.argv.includes("--live") ? [live] : [offline, files, holdings, feeds, local]) await step(browser, tmp, errors);
+    for (const step of process.argv.includes("--live") ? [live] : [offline, files, holdings, etf, feeds, local]) await step(browser, tmp, errors);
     assert.deepStrictEqual(errors, [], "網頁有 JavaScript 錯誤");
     console.log("全部通過");
   } finally {

@@ -50,15 +50,33 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 .ep{margin:12px 0}.ep ul{padding-left:0;list-style:none;margin:8px 0}.ep li{margin:6px 0}
 #chart{position:relative}#chart svg{display:block;width:100%;height:auto;touch-action:pan-y}
 #tip{position:absolute;top:8px;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px 10px;font-size:13px;white-space:nowrap}
+.meter{display:inline-block;vertical-align:middle;width:90px;height:8px;margin-right:8px;border-radius:4px;background:var(--line);overflow:hidden}.meter i{display:block;height:100%;background:var(--s1)}
+#eform input{width:9.5em}
 .key{display:inline-block;width:18px;height:0;border-top:3px solid;vertical-align:middle;margin-right:6px}
 </style>
 <header><div class="in">
 <div id="bar"><b>台股挑股</b><button id="go">更新股價</button><span id="msg" role="status"></span></div>
-<nav aria-label="主選單"><a href="#today">今日</a><a href="#pick">選股</a><a href="#hold">持股</a><a href="#bear">爛盤</a><a href="#gooaye">股癌追蹤</a><a href="#method">方法</a><a href="#data">更新資料</a></nav>
+<nav aria-label="主選單"><a href="#today">今日</a><a href="#etf">ETF</a><a href="#pick">選股</a><a href="#hold">持股</a><a href="#bear">爛盤</a><a href="#gooaye">股癌追蹤</a><a href="#method">方法</a><a href="#data">更新資料</a></nav>
 </div></header>
 <main class="in">
 <div id="warn"></div>
 <section data-page="today"><div id="todayout"></div></section>
+<section data-page="etf" hidden>
+<h1>我的 ETF</h1>
+<div id="esum"></div>
+<form id="eform">
+<label>ETF<input name="code" list="elist" autocapitalize="characters" autocomplete="off" placeholder="代號" required></label>
+<label>總股數<input name="shares" type="number" min="0.00001" step="any" required></label>
+<label>平均成本(原幣)<input name="cost" type="number" min="0.0001" step="any" required></label>
+<button>儲存</button>
+</form>
+<datalist id="elist"></datalist>
+<p class="small">填券商畫面上的總股數與均價。同一檔再存一次會取代舊資料,所以每次扣款後改成最新數字就好。</p>
+<p id="emsg" role="status"></p>
+<p><button id="eexp">匯出 ETF 備份</button> <label class="file">匯入 ETF 備份<input type="file" id="eimp" accept=".json,application/json"></label></p>
+<p>持股只存在這個瀏覽器,不會上傳。清除瀏覽資料會消失,請匯出備份。</p>
+<div id="ecomp"></div>
+</section>
 <section data-page="pick" hidden>
 <h1>選股</h1>
 <p><b>這些是研究名單,不是買進訊號。</b>突破後短線進出的做法,2011 年以來扣掉成本是虧損的,也輸給長抱 0050。<a href="#method">看檢驗結果</a></p>
@@ -160,6 +178,7 @@ th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
 </main>
 <script id="gooaye" type="application/json">__GOOAYE__</script>
 <script id="lab0" type="application/json">__LAB__</script>
+<script id="etf0" type="application/json">__ETF__</script>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 "use strict";
@@ -168,6 +187,7 @@ const KEY = "stock-screener-v2", KEEP = 65, MIN_VALUE = 5000; // 金額單位:�
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const num = s => { const v = parseFloat(String(s).replace(/,/g, "")); return isFinite(v) ? v : null; };
+const isEtf = c => /^00\d{2,4}$/.test(c);
 const isStock = c => /^[1-9]\d{3}$/.test(c);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
@@ -187,7 +207,7 @@ try {
     for (const w in BASE.chips) S.chips[w] = {...BASE.chips[w], ...S.chips[w]};
   } else if (saved) {
     for (const w in saved.chips) S.chips[w] = {...saved.chips[w], ...S.chips[w]};
-    S.capital = saved.capital; S.m = saved.m; S.k = saved.k;
+    S.capital = saved.capital; S.m = saved.m; S.k = saved.k; S.e = saved.e;
   }
 } catch { canSave = false; }
 function save() {
@@ -232,13 +252,19 @@ async function fetchDay(day) {
   const index = row && num(row[it.fields.indexOf("收盤指數")]);
   if (!qt || !index) throw Error("證交所資料格式改變");
   const [c, n, p, v] = ["證券代號", "證券名稱", "收盤價", "成交金額"].map(f => qt.fields.indexOf(f));
-  const quotes = {};
+  const quotes = {}, etf = {};
   for (const r of qt.data) {
     const code = String(r[c]).trim();
+    if (isEtf(code) && num(r[p])) etf[code] = num(r[p]);
     if (isStock(code) && num(r[p])) quotes[code] = [String(r[n]).trim(), num(r[p]), Math.round((num(r[v]) || 0) / 1e4)];
   }
   if (!Object.keys(quotes).length) throw Error("證交所沒有回傳個股資料");
-  return {index, quotes};
+  return {index, quotes, etf};
+}
+// 只留每檔 ETF 最新一天的收盤價:{代號: [價格, 日期]}
+function putEtf(day, prices) {
+  S.e ||= {};
+  for (const c in prices) if (!S.e[c] || S.e[c][1] <= day) S.e[c] = [prices[c], day];
 }
 // 依日期插入或覆寫一天。mkt 為 "T" 上市或 "O" 上櫃
 function putDay(day, mkt, quotes, index) {
@@ -279,7 +305,7 @@ async function update() {
       if (!first) await sleep(3000);
       first = false;
       const res = await fetchDay(day);
-      if (res) { addDay(day, res); added++; save(); }
+      if (res) { addDay(day, res); putEtf(day, res.etf); added++; save(); }
       else if (day < today8()) { S.off = [...(S.off || []), day].slice(-60); save(); }
     }
     $("msg").textContent = added ? `完成:新增 ${added} 個交易日,最新 ${S.days.at(-1)}`
@@ -298,18 +324,19 @@ function importPrices(text) {
   if (!m) throw Error("找不到檔案日期");
   const day = roc(m[1], m[2], m[3]);
   const need = otc ? ["代號", "名稱", "收盤", "成交金額(元)"] : ["證券代號", "證券名稱", "收盤價", "成交金額"];
-  let col = null, index = null; const quotes = {};
+  let col = null, index = null; const quotes = {}, etf = {};
   for (const line of lines) {
     const row = csvRow(line);
     if (need.every(n => row.includes(n))) { if (col) break; col = need.map(n => row.indexOf(n)); continue; }
     if (!otc && !index && row[0] === "發行量加權股價指數") index = num(row[1]);
+    if (col && !otc && isEtf(row[col[0]]) && num(row[col[2]])) etf[row[col[0]]] = num(row[col[2]]);
     if (!col || !isStock(row[col[0]] || "") || !num(row[col[2]])) continue;
     quotes[row[col[0]]] = [row[col[1]], num(row[col[2]]), Math.round((num(row[col[3]]) || 0) / 1e4)];
   }
   if (Object.keys(quotes).length < 300 || (!otc && !index)) throw Error(`${day} 的檔案不完整`);
   if (day < S.days[0]) throw Error(`${day} 太舊,不需要`);
   if (otc && !S.days.includes(day)) throw Error(`請先更新或匯入 ${day} 的上市股價`);
-  putDay(day, otc ? "O" : "T", quotes, index);
+  putDay(day, otc ? "O" : "T", quotes, index); putEtf(day, etf);
   return `${day} ${otc ? "上櫃" : "上市"}股價`;
 }
 async function readFile(file) {
@@ -613,6 +640,7 @@ function renderToday(r, now) {
   if (act.length) todo.push(`先處理 <a href="#hold">${act.length} 筆持股</a>:${act.map(h => esc(`${h.code} ${h.state}`)).join(";")}。`);
   else todo.push(lots.some(h => h.n) ? "持股沒有需要動作的。" : '還沒有持股。買進後到<a href="#hold">持股頁</a>記錄,每天會告訴你續抱或下車。');
   todo.push(r.attack ? `有 <a href="#pick">${can.length} 檔候選</a>在買進區間內。寫得出理由才買。` : '不買新股票,保留現金。可看<a href="#bear">爛盤頁</a>的試驗名單。');
+  todo.push('<a href="#etf">ETF</a> 定期定額照常扣款,不看季線。');
   $("todayout").innerHTML = `<h1>${state[0]}:${state[1]}</h1><p class="lead">股價日期 ${r.day}</p>
     <div class="grid">${card("加權指數", int(r.index), `月線 ${int(r.ma)}`)}${card("與季線距離", r.season ? sg(gap(r)) + "%" : "-", r.season ? `季線 ${int(r.season)}` : "資料不足", r.season ? r.attack ? "up" : "down" : "")}
     ${card("候選股票", now(r.picks).length, METHODS.find(m => m.id === r.method).name + (r.attack ? `,可買 ${can.length} 檔` : ",只觀察"))}${card("持股要動作", act.length, `共 ${lots.filter(h => h.n).length} 筆`, act.length ? "act" : "")}</div>
@@ -635,9 +663,108 @@ function renderBear(r, now) {
     <p class="small">完整結果見<a href="#method">方法實驗室</a>。</p>`;
 }
 
+// ---------- ETF ----------
+const link = (url, text) => /^https:\/\//.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text);
+const EKEY = "stock-screener-etf-v1";
+let ETF = JSON.parse($("etf0").textContent), E = [], canSaveE = true;
+const isPos = x => x && typeof x.code === "string" && /^[0-9A-Z]{2,6}$/.test(x.code) && [x.shares, x.cost].every(v => Number.isFinite(v) && v > 0);
+const isPosList = l => Array.isArray(l) && l.every(isPos) && new Set(l.map(x => x.code)).size === l.length;
+try {
+  const raw = localStorage.getItem(EKEY);
+  if (raw) {
+    try { E = JSON.parse(raw); if (!isPosList(E)) throw 0; }
+    catch { E = []; localStorage.setItem(EKEY + "-damaged", raw); $("emsg").textContent = "ETF 資料損毀,無法讀取。請匯入之前的備份。"; }
+  }
+} catch { canSaveE = false; }
+function saveE() {
+  try { localStorage.setItem(EKEY, JSON.stringify(E)); canSaveE = true; } catch { canSaveE = false; }
+}
+const pc = (x, n = 1) => (x * 100).toFixed(n) + "%";
+// 一筆 ETF 換算成台幣。台股損益已扣賣出手續費(最低 20 元)與 0.1% 證交稅,均價視為已含買進手續費
+function valueEtf(x) {
+  const i = ETF.items[x.code];
+  if (!i) return {...x, name: "不在清單內", price: null, twd: null, gain: null, pct: null};
+  const own = S.e?.[x.code], [price, day] = own && own[1] > i.day ? own : [i.price, i.day];
+  const rate = i.cur === "USD" ? ETF.fx.rate : 1, v = price * x.shares, paid = x.cost * x.shares;
+  const fee = i.cur === "USD" ? 0 : Math.max(20, Math.floor(v * FEE)) + Math.floor(v * .001);
+  return {...x, ...i, price, day, twd: v * rate, paid: paid * rate, gain: (v - fee - paid) * rate, pct: (v - fee - paid) / paid};
+}
+function etfNotes(rows, total) {
+  const out = [], share = f => rows.filter(f).reduce((n, r) => n + r.twd, 0) / total;
+  const tsmc = rows.reduce((n, r) => n + r.twd * (ETF.tsmc.weight[r.code] || 0), 0) / total;
+  if (tsmc > .3) out.push(`台積電至少占 ${pc(tsmc, 0)}。它跌三成,你的 ETF 就少約 ${pc(tsmc * .3, 0)}。想分散,新的錢可以多放美股或全球 ETF。`);
+  const groups = {};
+  for (const r of rows) if (r.group && r.group !== "台股高股息") (groups[r.group] ||= []).push(r.code);
+  for (const g in groups) if (groups[g].length > 1) out.push(`${groups[g].join("、")} 幾乎重複(${g}),扣款留一檔就夠。`);
+  const high = rows.filter(r => r.kind === "高股息");
+  if (high.length) out.push(`高股息 ${high.map(r => r.code).join("、")} 占 ${pc(share(r => r.kind === "高股息"))}。近年含息報酬低於同地區的大盤 ETF,不需要現金流就不必加碼。`);
+  for (const r of rows) if (r.pct < -.5) out.push(`${r.code} 虧損超過一半。若剛分割過,請改成分割後的股數與均價。`);
+  return {out, tsmc, tw: share(r => r.region === "台灣"), us: share(r => r.region === "美國")};
+}
+function renderEtf() {
+  const rows = window.etfs = E.map(valueEtf), ok = rows.filter(r => r.twd !== null).sort((a, b) => b.twd - a.twd), bad = rows.filter(r => r.twd === null);
+  const total = ok.reduce((n, r) => n + r.twd, 0), gain = ok.reduce((n, r) => n + r.gain, 0), paid = ok.reduce((n, r) => n + r.paid, 0);
+  let h = canSaveE ? "" : '<p class="warn">這個瀏覽器不允許儲存,關閉網頁後資料會消失,請先匯出備份。</p>';
+  if (!rows.length) h += '<p class="lead">還沒有資料。在下面填入,或匯入備份檔。</p>';
+  if (ok.length) {
+    const n = etfNotes(ok, total), oldest = ok.map(r => r.day).sort()[0];
+    if (Date.parse(today8()) - Date.parse(oldest) > 6 * DAY) h += `<p class="warn">部分價格停在 ${oldest}。台股可按「更新股價」,美股與匯率要等網站下次更新。</p>`;
+    h += `<div class="grid">${card("總市值(台幣)", int(total), `美元匯率 ${ETF.fx.rate.toFixed(2)}`)}${card("未實現損益", money(gain), `${sg(gain / paid * 100)}%,不含配息與匯差`, gain > 0 ? "up" : gain < 0 ? "down" : "")}
+      ${card("台灣/美國", `${pc(n.tw, 0)}/${pc(n.us, 0)}`, "依投資地區")}${card("台積電占比", n.tsmc ? "至少 " + pc(n.tsmc, 0) : "-", n.tsmc ? `權重日期 ${ETF.tsmc.day}` : "沒有權重資料")}</div>`;
+    h += "<h2>要注意的</h2>" + (n.out.length ? `<ul>${n.out.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : "<p>沒有明顯的集中或重複。</p>") +
+      "<p>定期定額照常扣款,不因大盤跌破季線就停。2010 年起,0050 一直持有年化 14.6%,只在季線上持有是 8.2%。</p>";
+  }
+  if (rows.length) h += `<h2>持股</h2><div class="s"><table><tr>${["代號", "名稱", "占比", "市值(台幣)", "損益%", "損益(台幣)", "價格", "均價", "股數", "價格日期", "操作"].map(x => `<th>${x}</th>`).join("")}</tr>` +
+    [...ok, ...bad].map(r => { const c = r.gain > 0 ? "up" : r.gain < 0 ? "down" : "", p = r.twd / total;
+      return `<tr><td>${esc(r.code)}</td><td>${esc(r.name)}</td>` + (r.twd === null ? '<td colspan="5">沒有價格,未計入合計</td>' :
+        `<td style="white-space:nowrap"><span class="meter"><i style="width:${(p * 100).toFixed(1)}%"></i></span><span style="display:inline-block;min-width:3.4em">${pc(p)}</span></td><td>${int(r.twd)}</td><td class="${c}">${sg(r.pct * 100)}%</td><td class="${c}">${money(r.gain)}</td><td>${f2(r.price)}</td>`) +
+        `<td>${f2(r.cost)}</td><td>${r.shares.toLocaleString("en-US", {maximumFractionDigits: 5})}</td><td>${r.day || "-"}</td><td><button data-eedit="${esc(r.code)}">修改</button> <button data-edel="${esc(r.code)}">刪除</button></td></tr>`; }).join("") + "</table></div>";
+  $("esum").innerHTML = h;
+  const items = Object.entries(ETF.items);
+  $("elist").innerHTML = items.map(([c, i]) => `<option value="${esc(c)}">${esc(i.name)}</option>`).join("");
+  $("ecomp").innerHTML = `<h2>常見 ETF 比較</h2><p>近 ${+ETF.years} 年含息年化報酬與最大跌幅,以各自的幣別計算。這三年是大多頭,不能當成未來的預期。</p>
+    <div class="s"><table><tr>${["代號", "名稱", "類別", "近 3 年年化", "最大跌幅", "價格日期"].map(x => `<th>${x}</th>`).join("")}</tr>${items.map(([c, i]) =>
+      `<tr><td>${esc(c)}</td><td>${esc(i.name)}</td><td>${esc(i.kind)}</td><td>${i.perf ? sg(i.perf[0] * 100) + "%" : "成立未滿"}</td><td>${i.perf ? pc(i.perf[1], 0) : "-"}</td><td>${esc(i.day)}</td></tr>`).join("")}</table></div>
+    <p class="small">只支援清單內的 ETF。台積電權重只有 0050 與 006208 查得到(${link(ETF.tsmc.source, "來源")}),其他 ETF 也可能持有,所以寫「至少」。本頁不構成投資建議。</p>`;
+}
+$("eform").onsubmit = e => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(e.target)), x = {code: d.code.trim().toUpperCase(), shares: +d.shares, cost: +d.cost}, i = ETF.items[x.code];
+  const tell = t => { $("emsg").textContent = t; };
+  if (!i) return tell(`清單裡沒有 ${x.code}。`);
+  if (!isPos(x) || i.cur === "TWD" && !Number.isInteger(x.shares)) return tell("股數或均價不正確。台股股數要是整數。");
+  const k = E.findIndex(p => p.code === x.code), far = Math.abs(x.cost / i.price - 1) > .6;
+  if (k < 0) E.push(x); else E[k] = x;
+  saveE(); renderEtf(); e.target.reset();
+  tell(`已儲存 ${x.code} ${i.name}。` + (far ? `均價和現價 ${i.price} 差很多,請確認沒有打錯。` : ""));
+};
+$("esum").onclick = e => {
+  const {eedit, edel} = e.target.dataset, x = E.find(p => p.code === (eedit || edel)), f = $("eform").elements;
+  if (!x) return;
+  if (eedit) { f.code.value = x.code; f.shares.value = x.shares; f.cost.value = x.cost; f.shares.focus(); return; }
+  if (!confirm(`刪除 ${x.code}?`)) return;
+  E = E.filter(p => p !== x); saveE(); renderEtf(); $("emsg").textContent = `已刪除 ${x.code}。`;
+};
+$("eexp").onclick = () => {
+  const a = document.createElement("a"), url = URL.createObjectURL(new Blob([JSON.stringify(E, null, 1)], {type: "application/json"}));
+  a.href = url; a.download = `ETF備份-${today8()}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+};
+$("eimp").onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const list = JSON.parse(await file.text());
+    if (!isPosList(list)) throw 0;
+    if (!E.length || confirm(`用備份的 ${list.length} 檔取代目前的 ${E.length} 檔?`)) {
+      E = list.map(({code, shares, cost}) => ({code, shares, cost})); saveE(); renderEtf(); $("emsg").textContent = `已匯入 ${list.length} 檔 ETF。`;
+    }
+  } catch { $("emsg").textContent = "匯入失敗:這不是 ETF 備份檔。"; }
+  e.target.value = "";
+};
+
 // ---------- 股癌追蹤與實驗室 ----------
 let G = JSON.parse($("gooaye").textContent), LAB = JSON.parse($("lab0").textContent);
-const link = (url, text) => /^https:\/\//.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text);
 const taipei = t => new Date(Date.parse(t) + 8 * 36e5).toISOString().slice(0, 10);
 function renderGooaye() {
   const eps = G.episodes.filter(e => e.summary), wait = G.episodes.filter(e => !e.summary), posts = G.posts.filter(p => !p.ad && p.text);
@@ -657,13 +784,15 @@ function renderGooaye() {
 async function loadFeeds() {
   if (!/^https?:$/.test(location.protocol)) return;     // 單機檔案用內建的版本
   const read = async name => { const r = await fetch(name, {cache: "no-cache"}); if (!r.ok) throw 0; return r.json(); };
-  const [g, l] = await Promise.allSettled([read("gooaye.json"), read("experiments.json")]);
+  const [g, l, x] = await Promise.allSettled([read("gooaye.json"), read("experiments.json"), read("etf.json")]);
   const before = [G, LAB];
   try {
     if (Array.isArray(g.value?.episodes) && Array.isArray(g.value?.posts)) G = g.value;
     if (Array.isArray(l.value?.items)) LAB = l.value;
     renderGooaye();
   } catch { [G, LAB] = before; renderGooaye(); }
+  const old = ETF;
+  try { if (x.value?.items && x.value.fx?.rate > 0 && x.value.tsmc?.weight) { ETF = x.value; renderEtf(); } } catch { ETF = old; renderEtf(); }
 }
 
 function render() {
@@ -694,7 +823,7 @@ function render() {
   if (M.watch) h += `<h2>觀察:${M.watch}(${now(r.watch).length})</h2>` + (M.weeks ? `<p class="small">只涵蓋已有 ${r.K + 1} 週籌碼資料的股票。每週匯入,資料會逐步補齊。</p>` : "") +
     (r.strong || M.weeks ? table(now(r.watch), cols) : "<p>股價歷史不足 61 天,無法計算。</p>");
   $("out").innerHTML = h;
-  renderHold(); renderLinks(); renderToday(r, now); renderBear(r, now);
+  renderHold(); renderEtf(); renderLinks(); renderToday(r, now); renderBear(r, now);
 }
 function route() {
   const pages = [...document.querySelectorAll("[data-page]")], id = pages.some(p => p.dataset.page === location.hash.slice(1)) ? location.hash.slice(1) : "today";

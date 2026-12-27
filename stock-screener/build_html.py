@@ -33,7 +33,8 @@ def build(db, twse_codes, out, drop_days=0):
             "q": q, "chips": chips}
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     page = (s.HERE / "standalone_template.html").read_text(encoding="utf-8")
-    for mark, name, empty in (("__GOOAYE__", "gooaye.json", '{"posts":[],"episodes":[]}'), ("__LAB__", "experiments.json", '{"items":[]}')):
+    for mark, name, empty in (("__GOOAYE__", "gooaye.json", '{"posts":[],"episodes":[]}'), ("__LAB__", "experiments.json", '{"items":[]}'),
+                              ("__ETF__", "etf.json", '{"years":3,"fx":{"rate":30},"tsmc":{"weight":{}},"items":{}}')):
         f = DOCS / name
         page = page.replace(mark, (f.read_text(encoding="utf-8") if f.exists() else empty).replace("<", "\\u003c"))
     out.write_text(page.replace("__DATA__", text), encoding="utf-8")

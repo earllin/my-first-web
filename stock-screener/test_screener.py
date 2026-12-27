@@ -111,6 +111,14 @@ class Rules(unittest.TestCase):
         st = s.price_stats(self.db, "2026-03-02", 0)
         self.assertEqual((pick("volume"), pick("trend")), ([], ["2222"]))
 
+    def test_etf_split(self):
+        import etf
+        rows = {"2026-01-01": 100, "2026-01-02": 110, "2026-01-05": 22, "2026-01-06": 23.1}
+        with mock.patch("builtins.print"):
+            self.assertEqual(etf.unsplit(rows), {"2026-01-01": 100, "2026-01-02": 110, "2026-01-05": 110, "2026-01-06": 115.5})
+        self.assertEqual(etf.unsplit({"a": 100, "b": 70}), {"a": 100, "b": 70})     # 大跌不是分割
+        self.assertIsNone(etf.perf({"2026-01-01": (1, 1), "2026-12-01": (2, 2)}))   # 歷史不足 3 年
+
     def test_position(self):
         self.assertEqual(s.position(100, 92, 1e6, .01), (1250, 416))
         self.assertEqual(s.position(100, 99.9, 1e6, .01)[0], 2000)  # 20% 上限
