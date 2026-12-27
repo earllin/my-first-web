@@ -1,6 +1,6 @@
 # 台股挑股程式
 
-突破類研究名單,供紙上追蹤。**目前沒有任何方法通過驗證**,策略說明見 `STRATEGY.md`,實驗結果見 `docs/experiments.json`。需要 Python 3.9 以上,不用安裝套件。
+突破類研究名單,供紙上追蹤。**目前沒有任何方法通過驗證**,策略說明見 `STRATEGY.md`,計算方式見 `ALGORITHM.md`,實驗結果見 `docs/experiments.json`。需要 Python 3.9 以上,不用安裝套件。
 
 Windows:雙擊 `start.bat`,瀏覽器會開啟報告,按「更新資料」就會重抓並重新篩選。
 資金預設 100 萬元,可在 `start.bat` 修改 `--capital`。其他系統:
@@ -47,7 +47,7 @@ python screener.py --serve --capital 1000000
 
 ## 每日更新測試模式
 
-`python update_check.py` 向證交所與櫃買中心各要一次當天收盤,檢查檔數、日期與漲跌是否合理,結果記在 `update-log.json`;`report` 顯示成功率。它不會改動快取或網頁,也不會發布。
+`python update_check.py` 向證交所與櫃買中心各要一次當天收盤,檢查檔數是否完整(網頁停在前一個交易日時才加查漲跌),結果記在 `update-log.json`;`report` 顯示成功率。它不會改動快取或網頁,也不會發布。
 
 ## 上車與下車價
 
