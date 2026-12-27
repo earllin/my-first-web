@@ -358,7 +358,7 @@
   }
   function boot(data) {
     setTimeout(() => {
-      try { V.init(cv, $('labels'), C.buildMap(), drawMini); } catch (e) { $('loading').textContent = '此裝置無法啟用 3D 繪圖（WebGL），請改用其他瀏覽器。'; console.error(e); return; }
+      try { V.init(cv, $('labels'), C.buildMap(), drawMini); } catch (e) { window.showGLError($('loading'), e.gl ? '這台裝置的瀏覽器沒有開放 3D 繪圖（WebGL）' : '3D 地圖載入失敗', window.GL_HELP, e.message); console.error(e); return; }
       $('loading').remove();
       const saved = (data && data.state) || load();
       // 存檔損壞時改開新局，避免停在空白畫面

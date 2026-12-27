@@ -118,7 +118,7 @@
       if (i > 1 && j > 1) for (const o of [cls[k - 2], cls[k - TW * 2], cls[k - 1], cls[k - TW]]) if (o !== c && (INKED[Math.max(o, c)] && Math.max(o, c) !== 1)) e = 1;
       const v = e ? [36, 26, 22] : C6[c]; px[p] = v[0]; px[p + 1] = v[1]; px[p + 2] = v[2]; px[p + 3] = 255;
     }
-    g.putImageData(img, 0, 0); const big = document.createElement('canvas'); big.width = TW * 2; big.height = TH * 2; g = big.getContext('2d'); g.scale(2, 2); g.drawImage(cv, 0, 0); g.lineCap = 'round'; for (let i = 0; i < 9000; i++) { const x = hash(i, 71) * TW, y = hash(i, 72) * TH, l = 5 + hash(i, 73) * 11; g.strokeStyle = i % 3 ? `rgba(255,255,255,${0.1 + hash(i, 74) * 0.18})` : `rgba(70,50,20,${0.03 + hash(i, 75) * 0.06})`; g.lineWidth = 1.5 + hash(i, 76) * 2.5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y - l * 0.9); g.stroke(); }
+    g.putImageData(img, 0, 0); const big = document.createElement('canvas'); const X = lite ? 1 : 2; big.width = TW * X; big.height = TH * X; g = big.getContext('2d'); g.scale(X, X); g.drawImage(cv, 0, 0); g.lineCap = 'round'; for (let i = 0; i < 9000; i++) { const x = hash(i, 71) * TW, y = hash(i, 72) * TH, l = 5 + hash(i, 73) * 11; g.strokeStyle = i % 3 ? `rgba(255,255,255,${0.1 + hash(i, 74) * 0.18})` : `rgba(70,50,20,${0.03 + hash(i, 75) * 0.06})`; g.lineWidth = 1.5 + hash(i, 76) * 2.5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y - l * 0.9); g.stroke(); }
     const P = (x, z) => [(x + PAD) / sx, (z + PAD) / sx];
     // 溪流與日月潭（僅景觀，不影響通行）
     g.lineCap = g.lineJoin = 'round';
@@ -213,16 +213,17 @@
   function dropBanner(g) { const i = banners.indexOf(g.userData.flag); if (i >= 0) banners.splice(i, 1); g.userData.flag.geometry.dispose(); }
 
   /* ---------- 建立場景 ---------- */
+  let lite = false; // 精簡畫質：不開陰影、地面貼圖減半
   V.init = function (cv, labelRoot, m, frame) {
     canvas = cv; labels = labelRoot; map = m; onFrame = frame;
-    renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
+    const gl = window.openGL3D(T, canvas); renderer = gl.ren; lite = gl.lite;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lite ? 1.25 : 2));
+    renderer.shadowMap.enabled = !lite; renderer.shadowMap.type = T.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
     renderer.toneMapping = T.NoToneMapping;
     scene = new T.Scene(); scene.background = new T.Color('#8fd6f2'); scene.fog = new T.Fog('#8fd6f2', 48, 125);
     cam = new T.PerspectiveCamera(38, 1, 0.5, 180);
     scene.add(new T.HemisphereLight('#ffffff', '#e8dcc0', 1.7));
-    sun = new T.DirectionalLight('#fff4dc', 1.65); sun.position.set(W / 2 - 18, 24, DEP / 2 - 8); sun.target.position.set(W / 2, 0, DEP / 2); sun.castShadow = true;
+    sun = new T.DirectionalLight('#fff4dc', 1.65); sun.position.set(W / 2 - 18, 24, DEP / 2 - 8); sun.target.position.set(W / 2, 0, DEP / 2); sun.castShadow = !lite;
     sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 80 }); sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.03;
     scene.add(sun, sun.target);
     // 河道與渡口

@@ -10,6 +10,7 @@
 | `js/geo.js` | 台灣海岸線、河川、山峰（海岸線取自 Natural Earth，公有領域） |
 | `js/core.js` | 規則引擎（不依賴 DOM，可用 Node 執行） |
 | `js/ai.js` | 電腦勢力行為 |
+| `js/gl.js` | 3D 啟動與精簡畫質（記憶體少或啟動失敗時自動切換） |
 | `js/scene.js` | 3D 地形、軍隊與戰鬥演出（three.js） |
 | `js/portrait.js` | 逐人設計的原創武將肖像（SVG） |
 | `js/duel.js` | 武將單挑的畫面與操作（規則在 `core.js`） |
