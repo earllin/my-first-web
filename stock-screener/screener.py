@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""台股挑股程式:籌碼(鱷魚口)+ 右側動能。只用 Python 標準函式庫。
+"""台股挑股程式:突破類研究名單。只用 Python 標準函式庫。
 
 用法:python screener.py --serve            開啟有更新按鈕的網頁
      python screener.py --capital 1000000  只產生報告
@@ -10,7 +10,6 @@ import gzip
 import html
 import http.client
 import http.cookiejar
-import io
 import json
 import math
 import re
@@ -31,16 +30,10 @@ HOLIDAYS = HERE / "holidays.json"
 HIGH_DAYS = 20      # 收盤需高於前 N 日最高收盤
 MA_DAYS = 20        # 月線
 SEASON_DAYS = 60    # 季線:大盤在季線下只觀察、不買
-CHIP_WEEKS = 3      # 散戶連續減少週數
-FAST_WEEKS = 2      # 快速版鱷魚口的週數
 STRONG_DAYS, STRONG_TOP = 60, 0.05  # 爛盤強勢股:60 日漲幅前 5%
 VOLUME_X = 2        # 帶量突破:當天成交金額至少為前 20 日平均的倍數
-TRIAL = 0.25        # 爛盤試單:風險與單檔上限都只用平常的 1/4
-RETAIL = range(1, 9)    # 集保分級 1-8:50 張以下
-BIG = range(12, 16)     # 集保分級 12-15:超過 400 張
 CHASE = 0.05            # 買進上限:突破價再加 5%,超過不追
 MAX_POSITION = 0.20     # 單檔最多占總資金比例
-TDCC_PAGE = "https://www.tdcc.com.tw/portal/zh/smWeb/qryStock"
 
 
 class DataError(RuntimeError):
@@ -154,60 +147,6 @@ def fetch_tpex(client, day):
     return []
 
 
-def parse_tdcc_csv(text):
-    """集保開放資料 -> (日期, {代號: (散戶%, 大戶%)})。"""
-    rows = csv.reader(io.StringIO(text))
-    next(rows, None)
-    day, acc = None, {}
-    for r in rows:
-        if len(r) < 6 or not is_common_stock(r[1].strip()) or not re.fullmatch(r"\d{8}", r[0].strip()):
-            continue
-        day = r[0].strip()
-        level, pct = int(r[2]), num(r[5]) or 0
-        a = acc.setdefault(r[1].strip(), [0.0, 0.0])
-        if level in RETAIL:
-            a[0] += pct
-        elif level in BIG:
-            a[1] += pct
-    if not acc:
-        raise DataError("集保開放資料格式與預期不同")
-    return day, {k: tuple(v) for k, v in acc.items()}
-
-
-class TdccQuery:
-    """集保網站的個股歷史查詢,用來補過去幾週的資料。"""
-
-    def __init__(self, client):
-        self.client = client
-        self.page = client.get(TDCC_PAGE)
-        block = re.search(r"<select[^>]*scaDate.*?</select>", self.page, re.S)
-        self.dates = sorted(set(re.findall(r'value="(\d{8})"', block[0])) if block else [])
-        if len(self.dates) <= CHIP_WEEKS:
-            raise DataError("集保查詢頁格式與預期不同")
-
-    def fetch(self, code, day):
-        form = {}
-        for tag in re.findall(r"<input[^>]*>", self.page):
-            a = dict(re.findall(r'(\w+)="([^"]*)"', tag))
-            if a.get("type") == "hidden" and a.get("name"):
-                form[a["name"]] = html.unescape(a.get("value", ""))
-        form.update(scaDate=day, sqlMethod="StockNo", stockNo=code, stockName="")
-        self.page = self.client.get(TDCC_PAGE, form)
-        return parse_tdcc_page(self.page)
-
-
-def parse_tdcc_page(page):
-    """回傳 (散戶%, 大戶%);查無資料回傳 None。"""
-    levels = {}
-    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
-        c = [re.sub(r"<[^>]*>|\s|&nbsp;", "", x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
-        if len(c) == 5 and c[0].isdigit() and num(c[4]) is not None:
-            levels[int(c[0])] = num(c[4])
-    if not all(i in levels for i in range(1, 16)):
-        return None
-    return sum(levels[i] for i in RETAIL), sum(levels[i] for i in BIG)
-
-
 # ---------- 快取 ----------
 def open_db(path):
     db = sqlite3.connect(path)
@@ -217,8 +156,6 @@ def open_db(path):
                                         primary key(day, code));
       create table if not exists hist(day text primary key, c real);   -- 大盤歷史
       create table if not exists hist_month(m text primary key);
-      create table if not exists chips(day text, code text, retail real, big real,
-                                       primary key(day, code));
     """)
     return db
 
@@ -327,28 +264,6 @@ def update_prices(db, client, today, need, log=print):
         day -= timedelta(days=1)
 
 
-def update_chips(db, client, codes, last_day, log=print):
-    """更新集保資料,回傳要比較的週別(由舊到新)。不採用晚於股價日期 last_day 的週別。"""
-    day, snap = parse_tdcc_csv(client.get("https://opendata.tdcc.com.tw/getOD.ashx?id=1-5"))
-    db.executemany("insert or replace into chips values(?,?,?,?)",
-                   [(day, c, *v) for c, v in snap.items()])
-    db.commit()
-    query = TdccQuery(client)
-    # 查詢頁的清單可能比開放資料晚更新,兩邊合併才不會漏掉最新一週
-    weeks = latest_weeks({*query.dates, day}, last_day, CHIP_WEEKS)
-    for i, code in enumerate(codes, 1):
-        have = {r[0] for r in db.execute("select day from chips where code=?", (code,))}
-        missing = [w for w in weeks if w not in have]
-        if missing:
-            log(f"  集保歷史 {code}({i}/{len(codes)})")
-        for w in missing:
-            v = query.fetch(code, w)
-            if v:
-                db.execute("insert or replace into chips values(?,?,?,?)", (w, code, *v))
-        db.commit()
-    return weeks
-
-
 # ---------- 規則 ----------
 def index_history(db):
     """大盤每日收盤(由舊到新)。不超過個股股價的最後一天,否則大盤與個股會是不同天。"""
@@ -408,31 +323,6 @@ def lost_week(days, shut):
     return any(skipped(a, b, shut) for a, b in zip(m, m[1:]))
 
 
-def weeks_problem(weeks, last_day, shut):
-    """集保週別能不能用來判斷連續下降。可以回傳空字串,否則回傳 future、gap 或 stale。
-
-    相鄰兩份資料之間、最新一份與股價日期之間,都不可以有開過市卻沒有資料的一週。
-    農曆年等整週休市不算缺。last_day 為 None 時只檢查是否連續。
-    """
-    m = [monday(w) for w in weeks]
-    if last_day is not None and weeks and max(weeks) > last_day.replace("-", ""):
-        return "future"
-    if any(b <= a or skipped(a, b, shut) for a, b in zip(m, m[1:])):
-        return "gap"
-    return "stale" if last_day is not None and m and skipped(m[-1], monday(last_day), shut) else ""
-
-
-def latest_weeks(weeks, last_day, k):
-    """不晚於股價日期的最近 k + 1 週,由舊到新。"""
-    return [w for w in sorted(set(weeks)) if w <= last_day.replace("-", "")][-(k + 1):]
-
-
-PROBLEMS = {"short": "集保資料週數不足,無法判斷籌碼。",
-            "future": "集保資料晚於股價日期,不可使用。請先更新股價。",
-            "gap": "集保資料中間有缺週,不能判斷連續下降。請補齊缺的那一週。",
-            "stale": "集保資料已過期,缺最近一週。更新前不提供籌碼候選。"}
-
-
 def market_state(db):
     """季線之上才進攻;季線之下只觀察。資料不足 60 天,或中間少一整週行情時,視為防守。"""
     rows = index_history(db)
@@ -477,21 +367,6 @@ def price_stats(db, last_day, min_value):
                      "prev_high": prev_high, "value": value, "jump": jump,
                      "breakout": above(close[-1], ma) and above(close[-1], prev_high)}
     return out
-
-
-def crocodile(db, code, weeks):
-    """鱷魚口:散戶比例逐週下降,且大戶比例高於期初。資料不全或中間缺週回傳 None。"""
-    rows = dict((r[0], r[1:]) for r in db.execute(
-        "select day, retail, big from chips where code=?", (code,)))
-    if any(w not in rows for w in weeks):
-        return None
-    if weeks_problem(weeks, None, lambda m: False) and weeks_problem(weeks, None, shut_weeks(d for d, _ in index_history(db))):
-        return None     # 先不看休市日,有疑問才讀交易日曆
-    retail = [rows[w][0] for w in weeks]
-    big = [rows[w][1] for w in weeks]
-    return {"retail": retail[-1], "big": big[-1],
-            "retail_chg": retail[-1] - retail[0], "big_chg": big[-1] - big[0],
-            "ok": all(b < a - 1e-9 for a, b in zip(retail, retail[1:])) and big[-1] > big[0] + 1e-9}
 
 
 def tick(price):
@@ -545,31 +420,17 @@ def momentum(db, stats):
     return {code: (gain, k / len(rank), trend) for k, (gain, code, trend) in enumerate(rank)}
 
 
-def strong(db, stats, market, capital, risk):
-    """爛盤強勢股(試驗):60 日漲幅前 5% 且今天突破,只用平常 1/4 的規模。資料不足回傳 None。
-
-    大盤不足 60 天時不知道是不是爛盤,不給股數。
-    """
+def strong(db, stats, market):
+    """爛盤強勢股(研究觀察):60 日漲幅前 5% 且今天突破。長期回測虧損,一律不給股數。資料不足回傳 None。"""
     rank = momentum(db, stats)
     if rank is None:
         return None
-    out = []
-    for code, (gain, k, _) in rank.items():
-        if k < STRONG_TOP and stats[code]["breakout"]:
-            r = {**stats[code], **trade_prices(stats[code]), "gain": gain}
-            unknown = market.get("season") is None
-            r["shares"], r["first"] = (0, 0) if market["attack"] or unknown else position(
-                r["buy_high"], r["stop"], capital * TRIAL, risk)
-            if unknown:
-                r["action"] = "防守,只觀察"
-            elif market.get("holes"):
-                r["shares"], r["first"], r["action"] = 0, 0, HOLD
-            out.append(r)
-    return out
+    return [{**stats[c], **trade_prices(stats[c]), "gain": gain, "shares": 0, "first": 0, "action": STUDY}
+            for c, (gain, k, _) in rank.items() if k < STRONG_TOP and stats[c]["breakout"]]
 
 
 def screen_by(db, stats, method, market, capital, risk):
-    """不看籌碼的方法:breakout 純突破、volume 帶量突破、trend 均線多頭、strong 強勢動能。
+    """選股方法:breakout 純突破、volume 帶量突破、trend 均線多頭、strong 強勢動能。
 
     回傳 (候選, 觀察)。純突破與帶量突破沒有觀察名單。
     """
@@ -587,7 +448,7 @@ def screen_by(db, stats, method, market, capital, risk):
     return picks, watch
 
 
-HOLD = "行情有缺,暫停股數"
+HOLD, STUDY = "行情有缺,暫停股數", "研究觀察,不給股數"
 
 
 def size(r, market, capital, risk):
@@ -601,40 +462,19 @@ def size(r, market, capital, risk):
         r["shares"], r["first"], r["action"] = 0, 0, HOLD
 
 
-def chips_problem(db, weeks, last_day):
-    """weeks_problem 加上資料庫裡的交易日曆。少於 2 週無從比較,視為不足。"""
-    return weeks_problem(weeks, last_day, shut_weeks(d for d, _ in index_history(db))) if len(weeks) > 1 else "short"
-
-
-def screen(db, stats, weeks, market, capital, risk):
-    """回傳 (候選, 觀察, 籌碼無法判斷的突破股)。籌碼缺週、過期或晚於股價時,沒有候選也沒有觀察。"""
-    picks, watch, unknown = [], [], []
-    bad = chips_problem(db, weeks, market["day"])
-    for code, s in stats.items():
-        c = None if bad else crocodile(db, code, weeks)
-        if c is None:
-            if s["breakout"]:
-                unknown.append(code)
-            continue
-        if c["ok"]:
-            r = {**s, **c, **trade_prices(s)}
-            size(r, market, capital, risk)
-            (picks if s["breakout"] else watch).append(r)
-    for x in (picks, watch):
-        x.sort(key=lambda r: -r["big_chg"])
-    return picks, watch, unknown
-
-
 # ---------- 輸出 ----------
+METHODS = {"breakout": "純突破", "volume": "帶量突破", "trend": "均線多頭", "strong": "強勢動能"}
 COLUMNS = [("代號", "code", "{}"), ("名稱", "name", "{}"), ("收盤", "close", "{:.2f}"),
            ("狀態", "action", "{}"),
            ("上車起", "buy_low", "{:.2f}"), ("上車上限", "buy_high", "{:.2f}"),
            ("獲利後減碼(5日線)", "trim", "{:.2f}"), ("全部下車(月線)", "stop", "{:.2f}"),
            ("到下車價跌幅", "loss", "{:.1%}"),
-           ("股數上限", "shares", "{}"), ("第一筆", "first", "{}"),
-           ("散戶%", "retail", "{:.2f}"), ("散戶變化", "retail_chg", "{:+.2f}"),
-           ("大戶%", "big", "{:.2f}"), ("大戶變化", "big_chg", "{:+.2f}"),
+           ("紙上股數上限", "shares", "{}"), ("第一筆", "first", "{}"),
+           ("60日漲幅", "gain", "{:.0%}"), ("量比", "ratio", "{:.1f}"),
            ("日均成交(億)", "value", "{:.2f}"), ("備註", "jump", "{}")]
+
+
+PAPER = {"區間內可買": "紙上可進場"}      # 沒有任何方法通過驗證,畫面上不寫成買進建議
 
 
 def cells(r, is_pick):
@@ -647,7 +487,9 @@ def cells(r, is_pick):
             v = "近期有除權息/減資,均線失真" if v else ""
         elif key in ("shares", "first") and not is_pick:
             v = ""
-        out.append(fmt.format(v))
+        elif key == "action":
+            v = PAPER.get(v, v)
+        out.append("-" if v is None else fmt.format(v))
     return out
 
 
@@ -663,14 +505,14 @@ def holes_text(m):
     return f"缺 {'、'.join(m['holes'])} 的行情,原因不明。均線與前高可能算錯,保留名單但暫停股數。" if m.get("holes") else ""
 
 
-def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n, problem=""):
+def write_reports(outdir, market, method, picks, watch, stats_n):
     outdir.mkdir(exist_ok=True)
     base = outdir / f"picks-{market['day']}"
     heads = [c[0] for c in COLUMNS]
     with open(f"{base}.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(["類別", *heads, "進場理由(自填)", "理由何時算消失(自填)"])
-        for label, rows in (("候選" if market["attack"] else "防守中不買", picks), ("觀察", watch)):
+        for label, rows in (("研究候選" if market["attack"] else "防守中不買", picks), ("觀察", watch)):
             w.writerows([label, *cells(r, label != "觀察"), "", ""] for r in rows)
 
     def table(rows, is_pick):
@@ -682,9 +524,7 @@ def write_reports(outdir, market, weeks, picks, watch, unknown, stats_n, problem
                 + f"</tr>{body}</table></div>")
 
     state = market_text(market)
-    title = "候選:籌碼與突破都符合" if market["attack"] else "防守中,只觀察不買:籌碼與突破都符合"
-    note = (f"<p>有 {len(unknown)} 檔突破但集保資料無法使用,未判斷:{'、'.join(unknown)}</p>"
-            if unknown else "")
+    title = ("研究候選:" if market["attack"] else "防守中,只觀察不買:") + METHODS[method]
     Path(f"{base}.html").write_text(f"""<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>挑股結果 {market['day']}</title>
 <style>body{{font:16px/1.6 system-ui,"Microsoft JhengHei",sans-serif;max-width:1500px;margin:2em auto;padding:0 1em}}
@@ -693,12 +533,11 @@ th,td{{padding:6px 10px;border-bottom:1px solid #ccc;text-align:right}}
 th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
 <h1>挑股結果 {market['day']}</h1>
 <p>加權指數 {market['index']:,.2f},月線 {format(market['ma'] or 0, ",.2f")},季線 {format(market['season'] or 0, ",.2f")}:<b>{state}</b>。
-流動性達標 {stats_n} 檔。籌碼期間 {weeks[0] if weeks else "無"} 至 {weeks[-1] if weeks else "無"}。</p>
-{f"<p><b>{PROBLEMS[problem]}</b></p>" if problem else ""}{f"<p><b>{holes_text(market)}</b></p>" if market.get("holes") else ""}
-<h2>{title}({len(picks)})</h2>{table(picks, True)}{note}
-<h2>觀察:籌碼符合、尚未突破({len(watch)})</h2>
-<p>只涵蓋已有 {len(weeks)} 週集保資料的股票;每週執行一次,累積 {len(weeks)} 週後涵蓋全市場。</p>
-{table(watch, False)}
+流動性達標 {stats_n} 檔。</p>
+<p><b>這是紙上追蹤用的研究名單,不是買進建議。</b>目前沒有任何方法通過驗證,沒有通過之前,預設是持有現金。</p>
+{f"<p><b>{holes_text(market)}</b></p>" if market.get("holes") else ""}
+<h2>{title}({len(picks)})</h2>{table(picks, True)}
+{f"<h2>觀察:條件符合、尚未突破({len(watch)})</h2>{table(watch, False)}" if watch else ""}
 <h2>價格怎麼用</h2><ul>
 <li>上車:股價在「上車起」到「上車上限」之間才買,超過上限不追。</li>
 <li>減碼:已有獲利後,收盤跌破 5 日線先減碼。</li>
@@ -707,7 +546,7 @@ th:nth-child(-n+2),td:nth-child(-n+2){{text-align:left}}</style>
 <h2>買進前後</h2><ul><li>寫下進場理由,寫不出來就不買。</li>
 <li>理由消失、3 天沒脫離成本、跌破月線,任一成立就出場。</li>
 <li>有獲利、守穩 5 日線且再創高才加碼,不攤平。</li></ul>
-<p>回測未能證明規則會賺錢(2026 年,詳見 README),僅供篩選,不構成投資建議。</p></html>""", encoding="utf-8")
+<p>回測顯示突破後短線進出扣掉成本是虧損的(詳見 README),僅供研究,不構成投資建議。</p></html>""", encoding="utf-8")
     return base
 
 
@@ -715,10 +554,10 @@ def run(a, log=print):
     """更新資料並產生報告,回傳報告路徑(不含副檔名)。"""
     db, client = open_db(a.db), Client(a.delay)
     try:
-        log("1/3 更新日收盤")
+        log("1/2 更新日收盤")
         today = datetime.now(timezone(timedelta(hours=8)))
         try:
-            update_prices(db, client, today.date(), HIGH_DAYS + 1, log)
+            update_prices(db, client, today.date(), (HIGH_DAYS if a.method in ("breakout", "volume") else STRONG_DAYS) + 1, log)
         except DataError as e:
             log(f"官方股價抓取失敗,改用 Yahoo:{e}")
             yahoo_fill(db, Client(min(a.delay, 1)), today, log)
@@ -727,27 +566,19 @@ def run(a, log=print):
         if market["holes"]:
             log("注意:" + holes_text(market))
         stats = price_stats(db, market["day"], a.min_value)
-        breakout = sorted(c for c, s in stats.items() if s["breakout"])
-        log(f"2/3 更新集保籌碼(突破 {len(breakout)} 檔)")
-        weeks = update_chips(db, client, breakout, market["day"], log)
-        log("3/3 篩選")
-        need = (FAST_WEEKS if a.fast else CHIP_WEEKS) + 1
-        weeks = weeks[-need:]
-        problem = "short" if len(weeks) < need else chips_problem(db, weeks, market["day"])
-        if problem:
-            log(f"注意:{PROBLEMS[problem]}")
-            weeks = [] if problem == "short" else weeks
-        picks, watch, unknown = screen(db, stats, weeks, market, a.capital, a.risk)
-        base = write_reports(a.out, market, weeks, picks, watch, unknown, len(stats), problem)
+        log("2/2 篩選")
+        picks, watch = screen_by(db, stats, a.method, market, a.capital, a.risk)
+        for x in (picks, watch):
+            x.sort(key=lambda r: -r["value"])
+        base = write_reports(a.out, market, a.method, picks, watch, len(stats))
     finally:
         db.close()
     log(f"{market['day']} {market_text(market)}")
     for r in picks:
-        log(f"  {r['code']} {r['name']} 收盤 {r['close']:.2f} {r['action']}|"
+        log(f"  {r['code']} {r['name']} 收盤 {r['close']:.2f} {PAPER.get(r['action'], r['action'])}|"
             f"上車 {r['buy_low']:.2f}~{r['buy_high']:.2f} 減碼 {r['trim']:.2f} 下車 {r['stop']:.2f} "
-            f"大戶 {r['big_chg']:+.2f}% 第一筆 {r['first']} 股")
-    log(f"完成:資料日 {market['day']},候選 {len(picks)} 檔,觀察 {len(watch)} 檔,"
-        f"籌碼資料不全 {len(unknown)} 檔")
+            f"紙上第一筆 {r['first']} 股")
+    log(f"完成:資料日 {market['day']},研究候選 {len(picks)} 檔,觀察 {len(watch)} 檔")
     return base
 
 
@@ -812,7 +643,7 @@ class App:
             text = ('<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8"><title>挑股</title>'
                     '<style>body{font:16px/1.6 system-ui,sans-serif;max-width:1500px;margin:2em auto;'
                     'padding:0 1em}</style><h1>還沒有報告</h1><p>按「更新資料」產生第一份,'
-                    '首次約需 10 至 20 分鐘。</p></html>')
+                    '首次約需 5 分鐘。</p></html>')
         return text.replace("<h1>", BAR + "<h1>", 1)
 
 
@@ -892,12 +723,12 @@ def number(low, high=math.inf, kind=float):
 
 
 def main():
-    p = argparse.ArgumentParser(description="台股挑股:鱷魚口籌碼 + 20 日新高")
+    p = argparse.ArgumentParser(description="台股挑股:20 日新高的研究名單")
     p.add_argument("--serve", action="store_true", help="開啟有更新按鈕的本機網頁")
     p.add_argument("--port", type=number(1, 65535, int), default=8765, help="網頁埠號(預設 8765)")
     p.add_argument("--capital", type=number(1), default=1_000_000, help="總資金(預設 100 萬)")
     p.add_argument("--risk", type=number(0.0001, 1), default=0.01, help="單筆最大虧損比例(預設 0.01)")
-    p.add_argument("--fast", action="store_true", help="快速版鱷魚口:只看連續 2 週(預設 3 週)")
+    p.add_argument("--method", choices=METHODS, default="breakout", help="選股方法(預設 breakout 純突破)")
     p.add_argument("--min-value", type=number(0), default=5e7, help="20 日均成交金額下限(預設 5000 萬)")
     p.add_argument("--delay", type=number(0), default=3, help="每次連線間隔秒數(預設 3,太短會被封鎖)")
     p.add_argument("--db", type=Path, default=HERE / "cache.sqlite")

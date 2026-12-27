@@ -17,6 +17,7 @@ from datetime import date, datetime, timezone
 
 import backtest as b
 import screener as s
+import tdcc
 
 ETF_BUY, ETF_SELL = b.FEE, b.FEE + 0.001
 
@@ -49,7 +50,7 @@ def chips():
     def chip(c, i, k):
         """連續 k 週。由新到舊檢查,因為歷史籌碼就是這個順序補的。"""
         j = bisect_left(weeks, days[i].replace("-", ""))
-        if j < k + 1 or s.weeks_problem(weeks[j - k - 1:j], days[i], shut):
+        if j < k + 1 or tdcc.weeks_problem(weeks[j - k - 1:j], days[i], shut):
             return None
         v = [C.get(c, {}).get(w) for w in weeks[j - k - 1:j]]
         for new, old in zip(v[::-1], v[-2::-1]):
@@ -137,32 +138,6 @@ def group_ci(rows, key):
     return st.fmean(v for _, v in rows), mean_ci(list(g.values()))
 
 
-def account(trades, X, n, start, seed, slots=5):
-    """一個帳戶:最多 5 檔、每檔兩成。同天訊號太多就隨機挑。回傳每日淨值。"""
-    rnd, by = random.Random(seed), {}
-    for t in trades:
-        by.setdefault(t[1], []).append(t)
-    cash, held, curve = 1.0, [], []
-    for i in range(start, n):
-        for h in [h for h in held if h[0][2] <= i]:      # 出場日入帳
-            cash += h[1] * (1 + h[0][3] - 2 * SLIP)
-            held.remove(h)
-        worth = cash + sum(h[2] for h in held)
-        new = by.get(i, [])
-        rnd.shuffle(new)
-        for t in new[:max(0, slots - len(held))]:
-            if t[2] > i and cash > 0:
-                m = min(cash, worth / slots)
-                cash -= m
-                held.append([t, m, m])
-        for h in held:
-            x, e = X[h[0][5]], h[0][1]
-            if x.c[i] and x.o[e]:
-                h[2] = h[1] * x.c[i] / x.o[e]
-        curve.append(cash + sum(h[2] for h in held))
-    return curve
-
-
 def stats(curve, years):
     top, dd = 0, 0
     for v in curve:
@@ -206,7 +181,7 @@ def swing(x, start, n, liquid, enter, leave):
         k = j + 1 if j else max(t for t in range(e, n) if x.c[t])
         got = x.o[k] if j else x.c[k]
         if not any(t in x.bad for t in range(e, k + 1)):
-            out.append((i, e, k, got * (1 - b.FEE - b.TAX) / (x.o[e] * (1 + b.FEE)) - 1, ""))
+            out.append((i, e, k, got * (1 - b.FEE - b.TAX) / (x.o[e] * (1 + b.FEE)) - 1, "", [(e, -1, x.o[e]), (k, 1.0, got)]))
         i = k
     return out
 
@@ -280,7 +255,7 @@ def long():
              "帶量突破": lambda c, x, i: x.v[i] >= 2 * sum(x.v[i - 20:i]) / 20,
              "均線多頭": lambda c, x, i: clean(x, i) and avg(x, i, 5) > avg(x, i, 20) > avg(x, i, 60),
              "強勢動能": lambda c, x, i: rank[i].get(c, 1) < s.STRONG_TOP}
-    sets = {k: [(*q, c) for c, x in X.items() for q in b.walk(x, n, start, lambda i: up[i] and f(c, x, i))]
+    sets = {k: [q for c, x in X.items() for q in b.walk(x, n, start, lambda i: up[i] and f(c, x, i), code=c)]
             for k, f in rules.items()}
     sets["Minervini 樣板+突破"], sets["MACD(10/21 日均線)"], sets["RSI(14)低於 30 買、高於 70 賣"] = [], [], []
     ok = {c: set() for c in X}
@@ -289,9 +264,9 @@ def long():
             ok[c].add(i)
     for c, x in X.items():
         f, (p, ma) = minervini(x), filled(x)
-        sets["Minervini 樣板+突破"] += [(*q, c) for q in b.walk(x, n, start, lambda i: up[i] and rank[i].get(c, 1) < .3 and f(i))]
+        sets["Minervini 樣板+突破"] += b.walk(x, n, start, lambda i: up[i] and rank[i].get(c, 1) < .3 and f(i), code=c)
         cross = lambda i: ma(i, 10) > ma(i, 21)
-        sets["MACD(10/21 日均線)"] += [(*q, c) for q in swing(x, start, n, ok[c], lambda i: p[i - 30] and cross(i) and not cross(i - 1),
+        sets["MACD(10/21 日均線)"] += [(*q[:5], c, q[5]) for q in swing(x, start, n, ok[c], lambda i: p[i - 30] and cross(i) and not cross(i - 1),
                                                           lambda i: not cross(i))]
         g = l = None
         r = [50.0] * n
@@ -300,17 +275,11 @@ def long():
                 d = p[i] - p[i - 1]
                 g, l = (max(d, 0), max(-d, 0)) if g is None else ((g * 13 + max(d, 0)) / 14, (l * 13 + max(-d, 0)) / 14)
                 r[i] = 100 * g / (g + l) if g + l else 50
-        sets["RSI(14)低於 30 買、高於 70 賣"] += [(*q, c) for q in swing(x, start, n, ok[c], lambda i: r[i] < 30, lambda i: r[i] > 70)]
+        sets["RSI(14)低於 30 買、高於 70 賣"] += [(*q[:5], c, q[5]) for q in swing(x, start, n, ok[c], lambda i: r[i] < 30, lambda i: r[i] > 70)]
     # 對照:同樣的流動性、大盤開關與出場規則,但隨機挑日子買
     rnd, out = random.Random(7), []
-    for i in range(start, n - 1):
-        if up[i]:
-            for c in liquid[i]:
-                x = X[c]
-                if rnd.random() < .03 and clean(x, i):
-                    t = b.trade(x, i, x.c[i])
-                    if t and not any(j in x.bad for j in range(t[0], t[1] + 1)):
-                        out.append((i, *t, c))
+    for c, x in X.items():      # 與其他規則相同:同一檔出場後才接受下一筆
+        out += b.walk(x, n, start, lambda i: up[i] and i in ok[c] and rnd.random() < .03 and clean(x, i), lambda x, i: x.c[i], c)
     sets["隨機買進(對照)"] = out
     print(f"{days[start]} 至 {days[-1]},{len(X)} 檔,大盤在季線上才買,每邊滑價 {SLIP:.1%}")
     span = (n - start) / 245
@@ -325,7 +294,7 @@ def long():
         for i, v in net:
             ys.setdefault(year[i], []).append(v)
         print("  逐年 " + " ".join(f"{y[2:]}:{st.fmean(v):+.1%}" for y, v in sorted(ys.items())))
-        sims = sorted(stats(account(t, X, n, start, k), span) for k in range(20))
+        sims = sorted(stats(b.account(t, X, n, start, k, slip=SLIP), span) for k in range(20))
         print(f"  帳戶(20 次隨機挑股):年化中位 {sims[10][0]:+.1%},最差 {sims[0][0]:+.1%},最好 {sims[-1][0]:+.1%};最大回撤中位 {sorted(v[1] for v in sims)[10]:.0%}")
         if t is not out:
             b.difference("  減隨機買進", t, out)

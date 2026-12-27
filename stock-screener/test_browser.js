@@ -14,7 +14,7 @@ const read = page => page.evaluate(() => {
   const f = rows => rows.map(r => [r.code, r.close, r.low, r.high, r.trim, r.stop, r.shares, r.first, r.action, r.otc])
     .sort((a, b) => a[0] < b[0] ? -1 : 1);
   return {day: result.day, attack: result.attack, bull: result.bull,
-    picks: f(result.picks), watch: f(result.watch), unknown: result.unknown.length, holes: result.holes, problem: result.problem, strong: result.strong && f(result.strong)};
+    picks: f(result.picks), watch: f(result.watch), holes: result.holes, strong: result.strong && f(result.strong)};
 });
 const go = (page, id) => page.evaluate(x => { location.hash = x; route(); }, id);
 const PAGES = ["today", "etf", "pick", "hold", "bear", "gooaye", "method", "data"];
@@ -44,18 +44,19 @@ async function offline(browser, tmp, errors) {
   const want = {attack: [true, true], half: [true, false], defend: [false, false]};
   for (const [name, e] of Object.entries(E.states).filter(x => !x[0].includes("-"))) {
     assert.deepStrictEqual([e.attack, e.bull], want[name], "假資料的大盤狀態不對");
-    assert(e.picks.length > 5 && e.watch.length > 5, "假資料的候選太少,比對沒有意義");
+    assert(e.picks.length > 5 && e.strong.length > 1, "假資料的候選太少,比對沒有意義");
     assert.strictEqual(e.picks.some(r => r[6] > 0), e.attack, "防守時股數必須是 0,進攻時不可全為 0");
     const page = await open(browser, path.join(tmp, name + ".html"), errors);
     assert.deepStrictEqual(await read(page), e, name);
-    assert.match(await page.textContent("#out"), e.attack ? /進攻/ : /防守中,只觀察不買/);
-    assert.strictEqual(e.strong.some(r => r[6] > 0), !e.attack, "強勢股只在防守時給試單股數");
+    assert.match(await page.textContent("#out"), e.attack ? /研究候選/ : /防守中,只觀察不買/);
+    assert.doesNotMatch(await page.textContent("main"), /區間內可買|鱷魚口 \d|集保籌碼/, "沒有方法通過驗證,不可寫成買進建議");
+    assert(e.strong.every(r => r[6] === 0 && r[7] === 0 && r[8] === "研究觀察,不給股數"), "爛盤強勢股一律不給股數");
     await go(page, "bear");
     assert.match(await page.textContent("#bearout"), e.attack ? /不使用這份名單/ : new RegExp(`今天符合\\(${e.strong.length}\\)`));
     await go(page, "pick");
-    assert.strictEqual(await page.locator("#methods button").count(), 6);
+    assert.strictEqual(await page.locator("#methods button").count(), 4);
     const seen = new Set([JSON.stringify(e.picks)]);
-    for (const id of ["croc2", "breakout", "volume", "trend", "strong"]) {
+    for (const id of ["volume", "trend", "strong"]) {
       const w = E.states[`${name}-${id}`];
       assert(w.picks.length > 2, `假資料的 ${id} 候選太少`);
       seen.add(JSON.stringify(w.picks));
@@ -66,13 +67,15 @@ async function offline(browser, tmp, errors) {
       assert.match(await page.textContent("#minfo"), new RegExp(`${label}.*條件:.*缺點:.*回測:.*95% 區間`, "s"));
       assert.doesNotMatch(await page.textContent("[data-page=pick]"), /undefined|NaN|null/);
     }
-    assert.strictEqual(seen.size, 6, "假資料要讓六種方法結果都不同");
+    assert.strictEqual(seen.size, 4, "假資料要讓四種方法結果都不同");
     await page.reload();
     assert.deepStrictEqual(await read(page), E.states[name + "-strong"], "選的方法要保留");
-    await page.click("[data-m='croc3']");
-    assert.deepStrictEqual(await read(page), e, name + " 切回標準版");
+    await page.click("[data-m='breakout']");
+    assert.deepStrictEqual(await read(page), e, name + " 切回純突破");
     await go(page, "today");
-    assert.match(await page.textContent("#todayout h1"), e.attack ? /^進攻/ : /^防守/);
+    assert.match(await page.textContent("#todayout h1"), /^個股先保留現金/);
+    assert.match(await page.textContent("#todayout .lead"), e.attack ? /大盤進攻/ : /大盤防守/);
+    assert.match(await page.textContent("#evidence"), /通過驗證:.*尚未驗證:.*沒有通過:/s);
     assert.strictEqual(await page.locator("#chart path").count(), 2, "大盤圖要有兩條線");
     await narrow(page, name);
     await page.context().close();
@@ -95,19 +98,16 @@ async function offline(browser, tmp, errors) {
   assert.strictEqual(calls, 4, "應為 1 次失敗、2 個交易日、1 個休市日");
   await page.reload();
   assert.strictEqual((await read(page)).day, E.states.attack.day, "更新後要立即存檔");
-  assert.strictEqual((await read(page)).picks.length, 0, "籌碼不足 4 週時不可有候選");
   await page.setInputFiles("#file", path.join(tmp, "wrong.csv"));
   await page.waitForFunction(() => /^匯入失敗/.test(document.getElementById("msg").textContent));
-  await page.setInputFiles("#file", path.join(tmp, "tdcc.csv"));
-  await page.waitForFunction(() => /^已匯入/.test(document.getElementById("msg").textContent));
   const e = twseOnly(E.states.attack), same = async why => {
     const r = twseOnly(await read(page));
     assert.deepStrictEqual([r.day, r.picks, r.watch], [e.day, e.picks, e.watch], why);
   };
-  await same("更新並匯入後,上市結果應與 Python 相同");
+  await same("更新後,上市結果應與 Python 相同");
   await page.reload();
   await same("重新整理後資料應保留");
-  console.log("通過 更新、重試、休市、匯入、保存");
+  console.log("通過 更新、重試、休市、保存");
 
   // 3. 證交所連不上:顯示錯誤、按鈕恢復、原資料不變
   down = true;
@@ -128,28 +128,20 @@ async function offline(browser, tmp, errors) {
 // 資料有缺口時,兩版仍要逐筆相同,而且不可給出不該有的訊號
 async function boundaries(browser, tmp, errors) {
   const {edges: X} = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8"));
-  // 先確認 Python 的結果本身正確:[3 週版問題, 2 週版問題]
-  const want = {gap: ["gap", ""], gap2: ["gap", "gap"], holiday: ["", ""], lost: ["gap", "gap"], hole: ["", ""], "hole-bear": ["", ""], gone: ["", ""], late: ["", ""], stale: ["stale", "stale"], future: ["", ""], short59: ["", ""], short60: ["", ""], short61: ["", ""]};
-  for (const [name, [p3, p2]] of Object.entries(want)) {
-    const e = X[name];
-    assert.deepStrictEqual([e.croc3.problem, e.croc2.problem], [p3, p2], name);
-    for (const m of ["croc3", "croc2"]) if (e[m].problem) assert.deepStrictEqual([e[m].picks, e[m].watch, e[m].unknown > 5], [[], [], true], `${name} ${m} 不可有訊號`);
-    else assert(e[m].picks.length > 5, `${name} ${m} 應有候選`);
-  }
-  for (const m in X.short59) assert([...X.short59[m].picks, ...X.short59[m].watch, ...X.short59[m].strong || []].every(r => r[6] === 0 && r[7] === 0), "大盤不足 60 天,股數必須是 0");
-  assert.strictEqual(X.short60.croc3.attack, true);
-  for (const m in X.lost) assert([...X.lost[m].picks, ...X.lost[m].watch, ...X.lost[m].strong || []].every(r => r[6] === 0 && r[7] === 0), "少一整週行情,股數必須是 0");
+  const zero = e => [...e.picks, ...e.watch, ...e.strong || []].every(r => r[6] === 0 && r[7] === 0);
+  for (const name of ["lost", "holiday", "hole", "hole-bear", "gone", "late", "short59", "short60", "short61"]) assert(X[name].breakout.picks.length > 5, `${name} 應有候選`);
+  for (const m in X.short59) assert(zero(X.short59[m]), "大盤不足 60 天,股數必須是 0");
+  assert.strictEqual(X.short60.breakout.attack, true);
+  for (const m in X.lost) assert(zero(X.lost[m]), "少一整週行情,股數必須是 0");
   let count = 0;
   for (const [name, methods] of Object.entries(X)) {
     const page = await open(browser, path.join(tmp, name + ".html"), errors, at(name === "holiday" ? "2026-03-13" : "2026-06-19"));
     for (const m in methods) {
-      const got = await page.evaluate(id => { S.m = id; render(); }, m).then(() => read(page)), {problem, ...rest} = methods[m];
-      if (m.startsWith("croc")) assert.strictEqual(got.problem, problem, `${name} ${m}`); else { delete rest.unknown; delete got.unknown; }
-      delete got.problem;
+      const got = await page.evaluate(id => { S.m = id; render(); }, m).then(() => read(page)), rest = methods[m];
       if (name === "late") {      // 上櫃落後一天:其餘股票(含強弱排名)要與 Python 相同,落後的一律 0 股、不判斷
         const old = [...got.picks, ...got.watch].filter(r => r[9]);
         assert(old.every(r => r[6] === 0 && r[7] === 0 && r[8] === "資料落後,不判斷"), m);
-        if (/croc|breakout/.test(m)) assert(old.length > 5, "假資料要有落後的上櫃股票");
+        if (m === "breakout") assert(old.length > 5, "假資料要有落後的上櫃股票");
         for (const k of ["picks", "watch"]) got[k] = got[k].filter(r => !r[9]);
         assert(got.strong.every(r => !r[9]), "落後的股票不可進入排名");
       }
@@ -157,29 +149,26 @@ async function boundaries(browser, tmp, errors) {
       count += rest.picks.length + rest.watch.length;
       assert.doesNotMatch(await page.textContent("main"), /undefined|NaN/, `${name} ${m}`);
     }
-    await page.evaluate(() => { S.m = "croc3"; render(); });
+    await page.evaluate(() => { S.m = "breakout"; render(); });
     const text = await page.textContent("#warn");
-    if (/gap|lost/.test(name)) assert.match(text, /中間有缺週/);
     if (/hole/.test(name)) {
-      assert.deepStrictEqual(methods.croc3.holes, ["2026-06-03"]);
+      assert.deepStrictEqual(methods.breakout.holes, ["2026-06-03"]);
       assert.match(text, /中間缺 2026-06-03 的股價,原因不明/);
       assert.match(await page.textContent("#links"), /06-03/, "內建資料的缺漏也要能下載補齊");
-      assert([...methods.croc3.picks, ...methods.croc3.strong].every(r => r[6] === 0 && r[7] === 0) && methods.croc3.picks.length > 5, "保留名單、股數歸零");
-      assert.strictEqual(methods.croc3.picks[0][8], name === "hole" ? "行情有缺,暫停股數" : "防守,只觀察");
+      assert([...methods.breakout.picks, ...methods.breakout.strong].every(r => r[6] === 0 && r[7] === 0) && methods.breakout.picks.length > 5, "保留名單、股數歸零");
+      assert.strictEqual(methods.breakout.picks[0][8], name === "hole" ? "行情有缺,暫停股數" : "防守,只觀察");
     }
-    if (name === "gone") { assert.doesNotMatch(text, /中間缺/); assert(methods.croc3.picks.some(r => r[6] > 0), "確認休市就照常給股數"); }
+    if (name === "gone") { assert.doesNotMatch(text, /中間缺/); assert(methods.breakout.picks.some(r => r[6] > 0), "確認休市就照常給股數"); }
     if (name === "lost") assert.match(text, /少了一整週/);
     if (name === "late") { assert.match(text, /上櫃股價停在 2026-06-17/); assert.match(await page.textContent("#out"), /上櫃:資料落後,不判斷/); }
-    if (/gap|lost/.test(name)); else if (name === "stale") assert.match(text, /已過期/); else if (want[name]) assert.doesNotMatch(text, /集保/);
     await page.context().close();
   }
-  // 大盤不足 60 天但個股有 61 天:爛盤試單也要歸零
+  // 大盤不足 60 天但個股有 61 天:也不可給股數
   const page = await open(browser, path.join(tmp, "defend.html"), errors);
-  assert(await page.evaluate(() => { render(); return result.strong.some(r => r.shares > 0); }));
   await page.evaluate(() => { S.hist = S.hist.slice(-59); render(); });
-  assert(await page.evaluate(() => result.season === null && result.strong.length > 0 && [...result.strong, ...result.picks].every(r => r.shares === 0 && r.first === 0 && r.action === "防守,只觀察")));
+  assert(await page.evaluate(() => result.season === null && result.strong.length > 0 && result.picks.length > 0 && [...result.strong, ...result.picks].every(r => r.shares === 0 && r.first === 0 && r.action !== "區間內可買")));
   await go(page, "bear");
-  assert.match(await page.textContent("#bearout"), /不足 60 天,無法判斷是不是爛盤,不提供試單名單/);
+  assert.match(await page.textContent("#bearout"), /不足 60 天,無法判斷是不是爛盤,不提供名單/);
   // 行情過舊:以台灣時間 16:00 後的最近交易日為準。06-18 週四、06-19 端午、06-22 週一
   await page.goto(pathToFileURL(path.join(tmp, "attack.html")).href);
   const fresh = await read(page);
@@ -188,10 +177,14 @@ async function boundaries(browser, tmp, errors) {
     await page.evaluate(() => render());
     assert.strictEqual(await page.evaluate(() => result.behind), behind, t);
     const x = await read(page), text = await page.textContent("#warn");
-    if (behind < 2) assert.deepStrictEqual(x, fresh, t);
-    else {
+    if (!behind) assert.deepStrictEqual(x, fresh, t);
+    else {      // 落後 1 天也不是目前可執行的訊號
+      assert(fresh.picks.some(r => r[6] > 0 && r[8] === "區間內可買"), "假資料要有本來可進場的股票");
       assert.deepStrictEqual([x.picks, x.watch].map(l => l.map(r => r[0])), [fresh.picks, fresh.watch].map(l => l.map(r => r[0])), "名單要保留");
-      assert([...x.picks, ...x.watch, ...x.strong].every(r => r[6] === 0 && r[7] === 0 && r[8] === "資料過舊,僅供觀察"));
+      assert([...x.picks, ...x.watch, ...x.strong].every(r => r[6] === 0 && r[7] === 0 && r[8] === (behind > 1 ? "資料過舊,僅供觀察" : "歷史訊號,先更新股價")));
+      await go(page, "today");
+      assert.match(await page.textContent("#todayout h1"), /^先更新股價/);
+      for (const id of ["#todayout", "#out", "#bearout"]) assert.doesNotMatch(await page.textContent(id), /可買|可進場|今天符合/, `落後時 ${id} 不可出現目前可進場的訊號`);
     }
     assert.match(text + "正常", behind > 1 ? /只供觀察,已暫停建議股數/ : behind ? /歷史訊號/ : /^正常/);
     await go(page, "today");
@@ -212,25 +205,11 @@ async function boundaries(browser, tmp, errors) {
     assert.deepStrictEqual(await p.evaluate(() => [result.holes.length, result.picks.some(x => x.shares > 0)]), [holes, !holes]);
     await p.context().close();
   }
-  // 只有上櫃股價落後:上櫃股票不可用比自己股價還新的籌碼,上市不受影響
-  await page.goto(pathToFileURL(path.join(tmp, "attack.html")).href);
-  const before = await read(page);
-  await page.evaluate(() => { S.otcDay = "2026-06-11"; render(); });
-  let r = await page.evaluate(() => [result.picks.filter(x => x.otc && !x.late).length, result.picks.filter(x => !x.otc).length, result.problem]);
-  assert.deepStrictEqual(r, [0, before.picks.filter(x => !x[9]).length, ""], "2026-06-11 只有 3 週籌碼可用");
-  // 還沒更新股價就先匯入新一週籌碼:結果不可改變
-  await page.reload();
-  await page.evaluate(() => { S.chips["20260619"] = Object.fromEntries(Object.entries(S.chips["20260612"]).map(([c, x]) => [c, [x[0] + 5, x[1] - 5]])); render(); });
-  assert.deepStrictEqual(await read(page), before, "未來的籌碼不可影響結果");
-  // 只認官方日曆:沒有日曆,或只有「證交所查無資料」的紀錄,都不能當成休市
-  await page.goto(pathToFileURL(path.join(tmp, "holiday.html")).href);
-  assert.strictEqual(await page.evaluate(() => { BASE.off = S.off = []; render(); return result.problem; }), "gap");
-  assert.strictEqual(await page.evaluate(() => { S.off = ["2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20"]; render(); return result.problem; }), "gap");
-  await page.reload();
   // 全部日子都沒有成交金額的股票,不可通過流動性門檻
+  await page.goto(pathToFileURL(path.join(tmp, "attack.html")).href);
   assert.strictEqual(await page.evaluate(() => { const c = result.picks[0].code; S.q[c][3].fill(null); render(); return result.picks.some(x => x.code === c); }), false);
   await page.context().close();
-  console.log(`通過 資料邊界:${Object.keys(X).length} 種情境乘 6 種方法,共 ${count} 筆與 Python 相同`);
+  console.log(`通過 資料邊界:${Object.keys(X).length} 種情境乘 4 種方法,共 ${count} 筆與 Python 相同`);
 }
 
 async function files(browser, tmp, errors) {
@@ -244,13 +223,14 @@ async function files(browser, tmp, errors) {
     await page.waitForFunction(() => document.getElementById("msg").textContent);
     return page.textContent("#msg");
   };
-  assert.strictEqual(await page.locator("#links a").count(), 5, "2 個交易日乘 2 個市場,加集保;06-19 端午節是官方休市日,不列");
+  assert.strictEqual(await page.locator("#links a").count(), 4, "2 個交易日乘 2 個市場;06-19 端午節是官方休市日,不列");
   assert.match(await load("empty.csv"), /檔案是空的/);
   fs.writeFileSync(f("blocked.csv"), "<html><body>FOR SECURITY REASONS</body></html>");
   assert.match(await load("blocked.csv"), /阻擋頁面/);
   assert.match(await load(`a-otc-${d2}.csv`), /請先更新或匯入/);
   // 先匯入較新的一天:要提醒中間缺一天,補上後結果要正確
-  await load(`a-otc-${d2}.csv`, `b-twse-${d2}.csv`, "tdcc.csv");
+  await load(`a-otc-${d2}.csv`, `b-twse-${d2}.csv`);
+  assert.match(await load("tdcc.csv"), /^匯入失敗.*只接受上市、上櫃股價檔/, "籌碼檔已不使用");
   assert.match(await page.textContent("#warn"), new RegExp(`中間缺 ${d1}`));
   assert.match(await load(`a-otc-${d1}.csv`, `b-twse-${d1}.csv`), /^已匯入 .*上市股價、.*上櫃股價$/);
   assert.doesNotMatch(await page.textContent("#warn") + await page.textContent("#out"), /中間缺|資料落後/);
@@ -271,7 +251,7 @@ async function files(browser, tmp, errors) {
   await inner.waitForFunction(DONE);
   assert.match(await inner.textContent("#msg"), /^更新失敗:這個預覽視窗禁止網頁連網/);
   assert.match(await inner.textContent("#warn"), /網頁開在預覽視窗裡/);
-  await inner.setInputFiles("#file", f("tdcc.csv"));
+  await inner.setInputFiles("#file", f(`b-twse-${d1}.csv`));
   await inner.waitForFunction(() => /^已匯入/.test(document.getElementById("msg").textContent));
   await p.close();
   console.log("通過 匯入股價檔與預覽視窗");
@@ -489,11 +469,13 @@ async function feeds(browser, tmp, errors) {
     const o = structuredClone(BASE), cut = o.days.length - 45;
     o.days.splice(0, cut); o.idx.splice(0, cut); o.hist = o.hist.slice(-70);
     for (const q of Object.values(o.q)) { q[2].splice(0, cut); q[3].splice(0, cut); }
-    localStorage.setItem(KEY, JSON.stringify(o));
+    localStorage.setItem(KEY, JSON.stringify({...o, m: "croc3", k: 2, chips: {"20260612": {1101: [30, 50]}}}));     // 已移除的方法要改回預設
   });
   await page.reload();
   const E = JSON.parse(fs.readFileSync(path.join(tmp, "expected.json"), "utf8"));
   assert.deepStrictEqual(await read(page), E.states.attack, "舊存檔升級後結果應相同");
+  await page.evaluate(() => save());
+  assert.deepStrictEqual(await page.evaluate(() => { const o = JSON.parse(localStorage.getItem(KEY)); return [o.chips, o.k].map(x => x === undefined); }), [true, true]);
   await page.close();
   console.log("通過 股癌資料、選單、舊存檔升級");
 }

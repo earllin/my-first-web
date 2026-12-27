@@ -16,8 +16,8 @@ from unittest import mock
 import backtest as b
 import gooaye as g
 import screener as s
+import tdcc
 
-WEEKS = ["20251226", "20260102", "20260109", "20260116"]     # 都在股價日期 2026-01-21 之前
 BULL = {"bull": True, "attack": True, "season": 1, "day": "2026-01-21", "index": 1, "ma": 1}
 
 
@@ -30,10 +30,6 @@ class Rules(unittest.TestCase):
             d = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
             self.db.execute("insert or ignore into days values(?,?)", (d, 100 + i))
             self.db.execute("insert into quotes values(?,?,?,?,?)", (d, code, "測試", c, value))
-
-    def chips(self, code, retail, big):
-        self.db.executemany("insert into chips values(?,?,?,?)",
-                            [(w, code, r, b) for w, r, b in zip(WEEKS, retail, big)])
 
     def test_breakout_needs_strict_new_high(self):
         self.prices("1111", [100] * 20 + [101])
@@ -60,43 +56,24 @@ class Rules(unittest.TestCase):
             self.db.execute("insert into hist values(?,?)", ((date(2025, 10, 1) + timedelta(days=i)).isoformat(), 200))
         self.assertTrue(s.market_state(self.db)["index"] == 200)
         self.prices("1111", [100] * 20 + [101])     # 大盤 100~120,低於季線
-        self.chips("1111", [30, 29, 28, 27], [50, 51, 51, 52])
+        self.prices("2222", [100] * 21)
         m = s.market_state(self.db)
         self.assertEqual((m["index"], m["bull"], m["attack"]), (120, True, False))
-        p = s.screen(self.db, s.price_stats(self.db, m["day"], 0), WEEKS, m, 1e6, .01)[0]
-        self.assertEqual((p[0]["shares"], p[0]["action"]), (0, "防守,只觀察"))
-        self.prices("2222", [100] * 21)             # 未突破者維持原本的狀態文字
-        self.chips("2222", [30, 29, 28, 27], [50, 51, 51, 52])
-        w = s.screen(self.db, s.price_stats(self.db, m["day"], 0), WEEKS, m, 1e6, .01)[1]
-        self.assertEqual((w[0]["shares"], w[0]["action"]), (0, "尚未突破"))
+        p = s.screen_by(self.db, s.price_stats(self.db, m["day"], 0), "breakout", m, 1e6, .01)[0]
+        self.assertEqual([(r["code"], r["shares"], r["action"]) for r in p], [("1111", 0, "防守,只觀察")])
         self.db.execute("delete from hist")
         self.assertFalse(s.market_state(self.db)["attack"])     # 資料不足視為防守
 
-    def test_crocodile(self):
-        self.chips("1", [30, 29, 28, 27], [50, 51, 51, 52])
-        self.chips("2", [30, 29, 29, 27], [50, 51, 51, 52])
-        self.chips("3", [30, 29, 28, 27], [50, 51, 51, 50])
-        self.chips("4", [30, 29], [50, 51])
-        self.assertTrue(s.crocodile(self.db, "1", WEEKS)["ok"])
-        self.assertFalse(s.crocodile(self.db, "2", WEEKS)["ok"])
-        self.assertFalse(s.crocodile(self.db, "3", WEEKS)["ok"])
-        self.assertIsNone(s.crocodile(self.db, "4", WEEKS))
-
-    def test_fast_crocodile_and_strong(self):
-        self.chips("1", [28, 29, 28, 27], [50, 51, 51, 52])
-        self.assertFalse(s.crocodile(self.db, "1", WEEKS)["ok"])
-        self.assertTrue(s.crocodile(self.db, "1", WEEKS[-3:])["ok"])
+    def test_strong_never_gives_shares(self):
         for k in range(20):     # 1000 漲最多;1001 次之但沒突破前 5%
             self.prices(str(1000 + k), [100 * (1 + (20 - k) / 2000) ** i for i in range(61)])
         last, bear = "2026-03-02", {"attack": False, "bull": False, "season": 1}
         st = s.price_stats(self.db, last, 0)
-        r = s.strong(self.db, st, bear, 1e6, .01)
-        self.assertEqual([x["code"] for x in r], ["1000"])
-        full = s.position(r[0]["buy_high"], r[0]["stop"], 1e6, .01)[0]
-        self.assertAlmostEqual(r[0]["shares"], full / 4, delta=1)
-        self.assertEqual(s.strong(self.db, st, {"attack": True}, 1e6, .01)[0]["shares"], 0)
+        for m in (bear, BULL):
+            self.assertEqual([(x["code"], x["shares"], x["first"], x["action"]) for x in s.strong(self.db, st, m)],
+                             [("1000", 0, 0, "研究觀察,不給股數")])
         self.db.execute("delete from days where day='2026-01-01'")
-        self.assertIsNone(s.strong(self.db, st, bear, 1e6, .01))
+        self.assertIsNone(s.strong(self.db, st, bear))
 
     def test_volume_and_trend(self):
         self.prices("1111", [100] * 60 + [101])
@@ -134,31 +111,26 @@ class Rules(unittest.TestCase):
         self.assertEqual(s.tick_down(1234), 1230)
 
     def test_screen_and_report(self):
-        for c, last in (("1111", 101), ("2222", 99), ("3333", 101)):
-            self.prices(c, [100] * 20 + [last])
-        for c in ("1111", "2222"):
-            self.chips(c, [30, 29, 28, 27], [50, 51, 51, 52])
-        st = s.price_stats(self.db, "2026-01-21", 0)
-        p, w, u = s.screen(self.db, st, WEEKS, BULL, 1e6, .01)
-        self.assertEqual(([r["code"] for r in p], [r["code"] for r in w], u),
-                         (["1111"], ["2222"], ["3333"]))
-        with tempfile.TemporaryDirectory() as d:
-            base = s.write_reports(Path(d), BULL, WEEKS, p, w, u, 3)
-            self.assertIn("1111", Path(f"{base}.html").read_text(encoding="utf-8"))
-            self.assertIn("候選,1111", Path(f"{base}.csv").read_text(encoding="utf-8-sig"))
+        for c, closes in (("1111", [100] * 60 + [101]), ("2222", [100 + i for i in range(60)] + [150])):
+            self.prices(c, closes)
+        st, last = s.price_stats(self.db, "2026-03-02", 0), {**BULL, "day": "2026-03-02"}
+        for method, want in (("breakout", (["1111"], [])), ("trend", (["1111"], ["2222"]))):
+            p, w = s.screen_by(self.db, st, method, last, 1e6, .01)
+            self.assertEqual(([r["code"] for r in p], [r["code"] for r in w]), want)
+            with tempfile.TemporaryDirectory() as d:
+                base = s.write_reports(Path(d), last, method, p, w, 2)
+                page, table = (Path(f"{base}.{k}").read_text(encoding="utf-8-sig") for k in ("html", "csv"))
+                self.assertIn("不是買進建議", page)
+                self.assertNotIn("區間內可買", page + table)      # 沒有方法通過驗證,不可寫成買進建議
+                self.assertIn("研究候選,1111" if method == "breakout" else "觀察,2222", table)
 
 
 class Parsers(unittest.TestCase):
-    def test_tdcc_csv_levels(self):
-        rows = "\n".join(f"20261218,2330  ,{i},1,1,{i}" for i in range(1, 18))
-        day, d = s.parse_tdcc_csv("日期,代號,分級,人數,股數,比例\n" + rows)
-        self.assertEqual((day, d), ("20261218", {"2330": (36.0, 54.0)}))
-
     def test_tdcc_page(self):
         page = "".join(f"<tr><td>{i}</td><td>x</td><td>1</td><td>1</td><td>{i}.0</td></tr>"
                        for i in range(1, 16))
-        self.assertEqual(s.parse_tdcc_page(page), (36, 54))
-        self.assertIsNone(s.parse_tdcc_page("<p>查無此資料</p>"))
+        self.assertEqual(tdcc.parse_tdcc_page(page), (36, 54))
+        self.assertIsNone(tdcc.parse_tdcc_page("<p>查無此資料</p>"))
 
     def test_quotes_skip_etf_and_no_trade(self):
         t = [{"fields": ["代號", "名稱", "收盤", "成交金額"],

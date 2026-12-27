@@ -19,6 +19,7 @@ from bisect import bisect_left
 from datetime import date, timedelta
 
 import screener as s
+import tdcc
 
 FEE, TAX = 0.001425, 0.003      # 單邊手續費(不打折)、賣出證交稅
 TPEX = "https://www.tpex.org.tw/www/zh-tw/"
@@ -168,8 +169,11 @@ def signal(x, i):
     return None
 
 
-def trade(x, i, prev):
-    """第 i 天出訊號,隔天在上車區間內買進。回傳 (進場日, 出場日, 淨報酬, 原因) 或 None。"""
+def trade(x, i, prev, fills=None):
+    """第 i 天出訊號,隔天在上車區間內買進。回傳 (進場日, 出場日, 淨報酬, 原因) 或 None。
+
+    fills 給一個 list 時,會加入每筆成交 (日, 賣出比例或買進的 -1, 價格),供 account() 算每日淨值。"""
+    fills = [] if fills is None else fills
     n, e = len(x.c), i + 1
     if e >= n or x.o[e] is None or e in x.bad:
         return None
@@ -184,6 +188,7 @@ def trade(x, i, prev):
     else:
         return None
     cost, got, left, order, held, last = buy * (1 + FEE), 0.0, 1.0, None, 0, e
+    fills.append((e, -1, buy))
     net = lambda p: p * (1 - FEE - TAX)
     for j in range(e, n):
         if x.c[j] is None:
@@ -191,7 +196,9 @@ def trade(x, i, prev):
         if order and j > e:         # 前一天收盤決定,今天開盤賣
             if order == "減碼":
                 got, left, order = got + 0.5 * net(x.o[j]), 0.5, None
+                fills.append((j, .5, x.o[j]))
             else:
+                fills.append((j, left, x.o[j]))
                 return e, j, (got + left * net(x.o[j])) / cost - 1, order
         held, last = held + 1, j
         w = [p for p in x.c[max(0, j - 30):j + 1] if p is not None]
@@ -201,7 +208,50 @@ def trade(x, i, prev):
             order = "3天沒脫離成本"
         elif left == 1 and x.c[j] > buy and x.c[j] < sum(w[-5:]) / len(w[-5:]):
             order = "減碼"
+    fills.append((last, left, x.c[last]))
     return e, last, (got + left * net(x.c[last])) / cost - 1, "期末未出場"
+
+
+def account(ts, X, n, start, seed, slots=5, slip=0.0):
+    """一個帳戶最多 slots 檔、每檔等分,同天訊號太多就隨機挑,資金不足就買不到。回傳每日淨值。
+
+    ts 每筆是 (訊號日, 進場日, 出場日, 淨報酬, 原因, 代號, fills)。用實際成交價記帳:減碼的現金當天入帳,
+    剩餘持股每天以收盤價計價,手續費、證交稅與單邊滑價在成交時扣。停牌日沿用前一天的價格。"""
+    rnd, by = random.Random(seed), {}
+    for t in ts:
+        if t[2] > t[1]:
+            by.setdefault(t[1], []).append(t)
+    cash, held, curve = 1.0, [], []        # held:[股數, 剩餘比例, 市值, 還沒執行的賣出, 代號]
+    for i in range(start, n):
+        for h in held:
+            while h[3] and h[3][0][0] <= i:
+                _, part, price = h[3].pop(0)
+                cash += h[0] * part * price * (1 - FEE - TAX - slip)
+                h[1] -= part
+                h[2] = h[0] * h[1] * price
+        held = [h for h in held if h[3]]
+        worth, new = cash + sum(h[2] for h in held), by.get(i, [])
+        rnd.shuffle(new)
+        for t in new[:max(0, slots - len(held))]:
+            put = min(cash, worth / slots)
+            if put > 0:
+                cash -= put
+                price = t[6][0][2]
+                held.append([put / (price * (1 + FEE + slip)), 1.0, put, list(t[6][1:]), t[5]])
+        for h in held:
+            c = X[h[4]].c[i]
+            if c:
+                h[2] = h[0] * h[1] * c
+        curve.append(cash + sum(h[2] for h in held))
+    return curve
+
+
+def known(weeks, day):
+    """訊號日 day 收盤時確定已公布的週報份數。
+
+    集保每週只公布一次,資料日是該週最後一個交易日,之後才公布;所以只算前幾週的,同一週的一律不用。"""
+    this = s.monday(day)
+    return bisect_left(weeks, f"{this:%Y%m%d}")
 
 
 def chip_ok(get, weeks, day, shut=lambda m: False):
@@ -209,11 +259,11 @@ def chip_ok(get, weeks, day, shut=lambda m: False):
 
     shut 由 s.shut_weeks(交易日) 產生,依官方日曆分辨整週休市與缺資料。
     """
-    k = bisect_left(weeks, day.replace("-", ""))
+    k = known(weeks, day)
     if k < 4:
         return None
     w = weeks[k - 4:k]
-    if s.weeks_problem(w, day, shut):
+    if tdcc.weeks_problem(w, day, shut):
         return None
     a = get(w[3])
     for older in (w[2], w[1], w[0]):
@@ -226,15 +276,15 @@ def chip_ok(get, weeks, day, shut=lambda m: False):
     return get(w[3])[1] > a[1] + 1e-9
 
 
-def walk(x, n, start, check=lambda i: True):
-    """同一檔股票出場後才接受下一個訊號。"""
+def walk(x, n, start, check=lambda i: True, base=signal, code=None):
+    """同一檔股票出場後才接受下一個訊號。base(x, i) 回傳基準價或 None。給 code 時,每筆最後附上代號與成交明細。"""
     out, i = [], start
     while i < n:
-        prev = signal(x, i)
-        t = trade(x, i, prev) if prev and check(i) else None
+        prev, fills = base(x, i), []
+        t = trade(x, i, prev, fills) if prev and check(i) else None
         if t:
             if not any(j in x.bad for j in range(t[0], t[1] + 1)):  # 持有期間有分割或減資,報酬算不準,不計
-                out.append((i, *t))
+                out.append((i, *t) if code is None else (i, *t, code, fills))
             i = t[1]
         else:
             i += 1
@@ -242,12 +292,12 @@ def walk(x, n, start, check=lambda i: True):
 
 
 def first_day(days, weeks):
-    return next(i for i, d in enumerate(days) if bisect_left(weeks, d.replace("-", "")) >= 4 and i >= 20)
+    return next(i for i, d in enumerate(days) if known(weeks, d) >= 4 and i >= 20)
 
 
 def chips(db, market, minutes, delay):
     client = s.Client(delay)
-    q = s.TdccQuery(client)
+    q = tdcc.TdccQuery(client)
     db.executemany("insert or ignore into weeks values(?)", [(d,) for d in q.dates])
     db.commit()
     weeks = [r[0] for r in db.execute("select day from weeks order by day")]

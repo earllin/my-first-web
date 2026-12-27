@@ -24,10 +24,6 @@ def build(db, twse_codes, out, drop_days=0):
             r = q.setdefault(code, [name, "T" if code in twse_codes else "O",
                                     [None] * len(days), [None] * len(days)])
             r[2][pos[day]], r[3][pos[day]] = close, None if value is None else s.wan(value)
-    weeks = [r[0] for r in db.execute(
-        "select distinct day from chips where day<=? order by day desc limit 4", (days[-1][0].replace("-", ""),))][::-1]
-    chips = {w: {c: [round(r, 2), round(b, 2)] for c, r, b in db.execute(
-        "select code, retail, big from chips where day=?", (w,)) if c in q} for w in weeks}
     if drop_days:
         days = days[:-drop_days]
         for r in q.values():
@@ -35,7 +31,7 @@ def build(db, twse_codes, out, drop_days=0):
     hist = [x for x in s.index_history(db) if x[0] <= days[-1][0]][-140:]
     data = {"days": [d for d, _ in days], "idx": [i for _, i in days], "otcDay": otc_day([d for d, _ in days], q),
             "hist": hist, "off": sorted(s.official_closed()),
-            "gone": [r[0] for r in db.execute("select day from days where idx is null order by day")], "q": q, "chips": chips}
+            "gone": [r[0] for r in db.execute("select day from days where idx is null order by day")], "q": q}
     render(data, out)
 
 
@@ -62,6 +58,7 @@ def repack():
     page = DOCS / "index.html"
     data = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>',
                                 page.read_text(encoding="utf-8"), re.S)[1])
+    data.pop("chips", None)     # 舊版內建的籌碼,已不使用
     data["off"] = sorted(s.official_closed())
     render(data, page)
 

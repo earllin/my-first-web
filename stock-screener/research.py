@@ -24,6 +24,7 @@ from bisect import bisect_left
 import backtest as b
 import experiments as e
 import screener as s
+import tdcc
 
 SLIP = e.SLIP                   # 單邊滑價 0.2%
 SECTORS = s.HERE / "sectors.json"
@@ -112,49 +113,22 @@ def pullback(m, c, i):
             and x.c[i] > x.h[i - 1] and x.v[i] > x.v[i - 1])
 
 
-def walk_free(x, n, start, check):
+def free(x, i):
     """不要求 20 日突破的進場:以訊號日收盤為基準,其餘進出場與正式規則相同。"""
-    out, i = [], start
-    while i < n:
-        t = b.trade(x, i, x.c[i]) if check(i) else None
-        if t:
-            if not any(j in x.bad for j in range(t[0], t[1] + 1)):
-                out.append((i, *t))
-            i = t[1]
-        else:
-            i += 1
-    return out
+    return x.c[i]
 
 
-def trades(m, rule, codes=None, start=None):
-    return [(*q, c) for c in (codes or m.X) for q in b.walk(m.X[c], m.n, start or m.start, lambda i: rule(m, c, i))]
+def trades(m, rule, codes=None, start=None, base=b.signal):
+    """所有規則與隨機對照都走這裡,同一檔出場後才接受下一筆,重疊限制一致。"""
+    return [q for c in (codes or m.X) for q in b.walk(m.X[c], m.n, start or m.start, lambda i: rule(m, c, i), base, c)]
 
 
 # ---------- 統計 ----------
-def account(ts, m, start, seed, slots=5, cost=2 * SLIP, mark=True):
-    """一個帳戶最多 5 檔、每檔兩成,同天訊號太多就隨機挑。資金不足就買不到。回傳每日淨值。
-    mark=False:持有期間以成本計(避險組合沒有逐日市價),回撤只反映已實現損益。"""
-    rnd, by = random.Random(seed), {}
-    for t in ts:
-        by.setdefault(t[1], []).append(t)
-    cash, held, curve = 1.0, [], []
-    for i in range(start, m.n):
-        for h in [h for h in held if h[0][2] <= i]:
-            cash += h[1] * (1 + h[0][3] - cost)
-            held.remove(h)
-        worth, new = cash + sum(h[2] for h in held), by.get(i, [])
-        rnd.shuffle(new)
-        for t in new[:max(0, slots - len(held))]:
-            put = min(cash, worth / slots)
-            if put > 0:
-                cash -= put
-                held.append([t, put, put])
-        for h in held:
-            x = m.X[h[0][5]]
-            if mark and x.c[i]:
-                h[2] = h[1] * x.c[i] / x.o[h[0][1]]
-        curve.append(cash + sum(h[2] for h in held))
-    return curve
+def flat(ts, n, start, seed, slots=5):
+    """避險組合沒有逐日市價,持有期間以成本計,回撤只反映已實現損益。報酬已含全部成本。"""
+    X = {t[5]: b.Stock([], [], {}, n) for t in ts}
+    unit = [(*t[:6], [(t[1], -1, 1.0), (t[2], 1.0, (1 + t[3]) * (1 + b.FEE) / (1 - b.FEE - b.TAX))]) for t in ts]
+    return b.account(unit, X, n, start, seed, slots)
 
 
 def measure(ts, m, start, batch=lambda c: 0, cost=2 * SLIP, mark=True):
@@ -179,7 +153,7 @@ def measure(ts, m, start, batch=lambda c: 0, cost=2 * SLIP, mark=True):
            "streak": worst, "excess": st.fmean(v - (m.tw[t[2] - 1] / m.tw[t[0]] - 1) for t, v in zip(ts, r)),
            "ex5": mean(sorted(r)[:-5]), "half": [mean([v for t, v in zip(ts, r) if (t[0] >= mid) == k]) for k in (False, True)],
            "batch": [mean([v for t, v in zip(ts, r) if batch(t[5]) == k]) for k in (0, 1)]}
-    sims = [e.stats(account(ts, m, start, k, cost=cost, mark=mark), (m.n - start) / 245) for k in range(10)]
+    sims = [e.stats(b.account(ts, m.X, m.n, start, k, slip=cost / 2) if mark else flat(ts, m.n, start, k), (m.n - start) / 245) for k in range(10)]
     out["year"], out["dd"] = st.median(v[0] for v in sims), st.median(v[1] for v in sims)
     return out
 
@@ -187,8 +161,9 @@ def measure(ts, m, start, batch=lambda c: 0, cost=2 * SLIP, mark=True):
 def verdict(q, two=True):
     if not q or q["n"] < MIN_TRADES:
         return "無法驗證(樣本不足)"
-    ok = q["ci"][0] > 0 and q["ex5"] > 0 and all(v is not None and v > 0 for v in q["half"] + (q["batch"] if two else []))
-    return "通過" if ok else "未通過"
+    if not (q["ci"][0] > 0 and q["ex5"] > 0 and all(v is not None and v > 0 for v in q["half"]) and all(v is None or v > 0 for v in q["batch"])):
+        return "未通過"
+    return "通過" if two and None not in q["batch"] else "驗證不足(缺第二批股票)"
 
 
 def show(name, q, two=True):
@@ -222,10 +197,9 @@ def load():
 
 def price_sets(m):
     out = {k: trades(m, f) for k, f in RULES.items() if m.sectors or k not in NEED_SECTOR}
-    out["強勢股拉回量縮後轉強"] = [(*q, c) for c, x in m.X.items() for q in walk_free(x, m.n, m.start, lambda i: pullback(m, c, i))]
+    out["強勢股拉回量縮後轉強"] = trades(m, pullback, base=free)
     rnd = random.Random(7)
-    out["隨機買進(對照)"] = [(i, *t, c) for i in range(m.start, m.n - 1) for c in sorted(m.r60[i]) if rnd.random() < .02
-                      for t in [b.trade(m.X[c], i, m.X[c].c[i])] if t and not any(j in m.X[c].bad for j in range(t[0], t[1] + 1))]
+    out["隨機買進(對照)"] = trades(m, lambda m, c, i: c in m.r60[i] and rnd.random() < .02, base=free)
     return out
 
 
@@ -248,9 +222,9 @@ def chips():
 
     def last4(c, i):
         """訊號日之前公布的 4 份連續週報,缺一份就不判斷。當天日期的週報不用,因為收盤時還沒公布。"""
-        k = bisect_left(weeks, m.days[i].replace("-", ""))
+        k = b.known(weeks, m.days[i])
         w = weeks[max(0, k - 4):k]
-        if len(w) < 4 or s.weeks_problem(w, m.days[i], shut):
+        if len(w) < 4 or tdcc.weeks_problem(w, m.days[i], shut):
             return None
         v = [C.get(c, {}).get(x) for x in w]
         return None if None in v else v
@@ -267,7 +241,7 @@ def chips():
              "近三週淨變化": net, "淨變化幅度:散戶減、大戶增都達 1 個百分點": lambda v: v[0][0] - v[-1][0] >= 1 and v[-1][1] - v[0][1] >= 1,
              "加速度:大戶增幅大於前兩週平均": speed}
     print(f"\n籌碼:{m.days[start]} 至 {m.days[-1]},隨機 {len(codes)} 檔;樣本外只有前後半,沒有第二批股票")
-    go = lambda f: [t for c in codes for t in b.walk(m.X[c], m.n, start, lambda i: f(c, i)) for t in [(*t, c)]]
+    go = lambda f: trades(m, lambda m, c, i: f(c, i), codes, start)
     has = lambda c, i: last4(c, i) is not None
     zero = lambda c: 0
     base = go(has)
@@ -353,16 +327,16 @@ def pyramid():
     start, shut = b.first_day(m.days, weeks), s.shut_weeks(m.days)
 
     def view(c, i, k):
-        j = bisect_left(weeks, m.days[i].replace("-", ""))
+        j = b.known(weeks, m.days[i])
         w = weeks[max(0, j - k - 1):j]
-        if len(w) <= k or s.weeks_problem(w, m.days[i], shut):
+        if len(w) <= k or tdcc.weeks_problem(w, m.days[i], shut):
             return None
         v = [C[c].get(x) for x in w]
         return None if None in v else v
 
     down = lambda v: all(z[0] < a[0] for a, z in zip(v, v[1:])) and v[-1][1] > v[0][1] + 1e-9
     net = lambda v: v[-1][0] < v[0][0] and v[-1][1] > v[0][1] + 1e-9
-    go = lambda f: [(*t, c) for c in codes for t in b.walk(m.X[c], m.n, start, lambda i: view(c, i, 3) is not None and f(c, i))]
+    go = lambda f: trades(m, lambda m, c, i: view(c, i, 3) is not None and f(c, i), codes, start)
     print(f"\n代用籌碼:{m.days[start]} 至 {m.days[-1]},隨機 {len(codes)} 檔,{len(weeks)} 週")
     slices("突破(對照)", go(lambda c, i: True), m, start, batch)
     slices("突破+相對強勢,不看籌碼", go(lambda c, i: strong(m, c, i)), m, start, batch)
