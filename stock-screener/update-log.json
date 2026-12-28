@@ -7,5 +7,14 @@
   "tpex": 871,
   "problems": [],
   "seconds": 8
+ },
+ {
+  "day": "2026-12-28",
+  "at": "2026-12-28T19:21+08:00",
+  "ok": false,
+  "problems": [
+   "下載失敗:下載失敗:https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes?date=2026%2F12%2F28&type=EW&response=json\n  IncompleteRead(141200 bytes read)"
+  ],
+  "seconds": 307
  }
 ]
